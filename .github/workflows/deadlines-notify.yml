@@ -4,22 +4,24 @@ on:
   schedule:
     # Každý den v 07:00 UTC = 08:00 SEČ (v létě 09:00 SELČ)
     - cron: '0 7 * * *'
-  workflow_dispatch: # Umožní ruční spuštění tlačítkem "Run workflow" pro otestování
+  workflow_dispatch:
 
 jobs:
   check-deadlines:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Firestore tasks due in 3 days and notify via ntfy
+      - name: Check Firestore tasks due in 3 days and overdue tasks
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           FIREBASE_PROJECT_ID: blbovnik
           DAYS_BEFORE: "3"
+          NOTIFY_OVERDUE: "true"
         run: |
           node -e '
           const topic = process.env.NTFY_TOPIC;
           const projectId = process.env.FIREBASE_PROJECT_ID;
           const daysBefore = Number(process.env.DAYS_BEFORE || 3);
+          const notifyOverdue = process.env.NOTIFY_OVERDUE !== "false";
 
           if (!topic) {
             console.error("Chybí secret NTFY_TOPIC.");
@@ -51,8 +53,24 @@ jobs:
             return null;
           }
 
+          async function sendNtfy(title, lines, priority = "default", tags = "calendar,bell") {
+            const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+              method: "POST",
+              headers: {
+                "Title": title,
+                "Priority": priority,
+                "Tags": tags
+              },
+              body: lines.join("\n")
+            });
+            if (!res.ok) {
+              throw new Error(`Chyba při odesílání na ntfy.sh (HTTP ${res.status})`);
+            }
+          }
+
           async function run() {
             const todayUtc = getTodayPartsInPrague();
+            const todayStr = formatDateYYYYMMDD(todayUtc);
             const targetUtc = new Date(todayUtc.getTime() + daysBefore * 86400000);
             const targetDateStr = formatDateYYYYMMDD(targetUtc);
 
@@ -65,7 +83,7 @@ jobs:
             ]);
 
             if (!tasksRes.ok) {
-              throw new Error(`Nepodařilo se načíst úkoly z Firestore (HTTP ${tasksRes.status}). Zkontrolujte pravidla čtení kolekce tasks.`);
+              throw new Error(`Nepodařilo se načíst úkoly z Firestore (HTTP ${tasksRes.status}).`);
             }
 
             const tasksData = await tasksRes.json();
@@ -89,7 +107,9 @@ jobs:
               projMap.set(id, parseField(f.name) || "Projekt");
             }
 
-            const matched = [];
+            const upcoming = [];
+            const overdue = [];
+
             for (const doc of (tasksData.documents || [])) {
               const f = doc.fields || {};
               const completed = Boolean(parseField(f.completed));
@@ -98,44 +118,42 @@ jobs:
               const description = String(parseField(f.description) || "").trim();
               const subId = String(parseField(f.subprojectId) || "");
 
-              if (!completed && dueDate === targetDateStr) {
-                const sub = subMap.get(subId);
-                const projName = sub && projMap.get(sub.projectId) ? projMap.get(sub.projectId) : "";
-                const subName = sub ? sub.name : "";
-                const pathText = [projName, subName].filter(Boolean).join(" / ");
-                matched.push({ title, description, pathText, dueDate });
+              if (completed || !dueDate) continue;
+
+              const sub = subMap.get(subId);
+              const projName = sub && projMap.get(sub.projectId) ? projMap.get(sub.projectId) : "";
+              const subName = sub ? sub.name : "";
+              const pathText = [projName, subName].filter(Boolean).join(" / ");
+              const item = { title, description, pathText, dueDate };
+
+              if (dueDate === targetDateStr) {
+                upcoming.push(item);
+              } else if (notifyOverdue && dueDate < todayStr) {
+                overdue.push(item);
               }
             }
 
-            if (matched.length === 0) {
-              console.log(`Žádné nedokončené úkoly s termínem ${targetDateStr} (za ${daysBefore} dny).`);
-              return;
+            for (const item of upcoming) {
+              const titleLine = item.pathText ? `${item.title} (${item.pathText})` : item.title;
+              const lines = [
+                titleLine,
+                `Termín za ${daysBefore} dny (${item.dueDate})`
+              ];
+              if (item.description) lines.push(item.description);
+              await sendNtfy("Blbovnik", lines, "default", "calendar,bell");
             }
 
-            for (const item of matched) {
-              const header = item.pathText ? `${item.title} (${item.pathText})` : item.title;
-              const body = item.description
-                ? `Termín za ${daysBefore} dny (${item.dueDate})\n${item.description}`
-                : `Termín za ${daysBefore} dny (${item.dueDate})`;
-
-              const ntfyRes = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
-                method: "POST",
-                headers: {
-                  "Title": Buffer.from(header, "utf8").toString("base64"),
-                  "X-Title-Base64": "true",
-                  "Priority": "default",
-                  "Tags": "calendar,bell"
-                },
-                body: body
-              });
-
-              // Pozn.: ntfy.sh očekává Title v ASCII nebo RFC2047; pošleme bezpečně přes X-Title nebo ASCII fallback
-              if (!ntfyRes.ok) {
-                throw new Error(`Chyba při odesílání na ntfy.sh (HTTP ${ntfyRes.status})`);
+            if (overdue.length > 0) {
+              overdue.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+              const lines = [`Prošlé nedokončené úkoly (${overdue.length}):`];
+              for (const item of overdue) {
+                const where = item.pathText ? ` [${item.pathText}]` : "";
+                lines.push(`• ${item.title}${where} – ${item.dueDate}`);
               }
+              await sendNtfy("Blbovnik - Prošlé termíny", lines, "low", "warning");
             }
 
-            console.log(`Odesláno notifikací: ${matched.length}`);
+            console.log(`Odesláno blížících se: ${upcoming.length}, prošlých v souhrnu: ${overdue.length}`);
           }
 
           run().catch(err => {
