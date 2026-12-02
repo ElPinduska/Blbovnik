@@ -1,3 +1,8 @@
+
+
+
+Ikona aplikace HTML
+index
 <!DOCTYPE html>
 <html lang="cs">
 <head>
@@ -491,6 +496,197 @@
             background-color: rgba(245, 158, 11, 0.15); border: 1px solid var(--warning-color); color: #fbbf24; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; display: flex; align-items: center; gap: 12px; font-size: 0.9rem;
         }
 
+
+        /* Sidebar Kalendář */
+        .sidebar-calendar-box {
+            background-color: #0f172a;
+            border: 1px solid var(--card-border);
+            border-radius: 10px;
+            padding: 10px;
+            margin-top: 8px;
+            cursor: pointer;
+            transition: border-color 0.2s, transform 0.15s;
+        }
+        .sidebar-calendar-box:hover {
+            border-color: var(--danger-color);
+            transform: translateY(-1px);
+        }
+        .mini-cal-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: var(--text-primary);
+            margin-bottom: 8px;
+        }
+        .mini-cal-nav-btn {
+            background: #1e293b;
+            border: 1px solid var(--card-border);
+            color: var(--text-secondary);
+            width: 22px;
+            height: 22px;
+            border-radius: 6px;
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.7rem;
+        }
+        .mini-cal-nav-btn:hover {
+            color: var(--text-primary);
+            border-color: var(--accent-color);
+        }
+        .cal-weekdays {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 2px;
+            text-align: center;
+            font-size: 0.65rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            margin-bottom: 4px;
+        }
+        .mini-cal-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 2px;
+            text-align: center;
+        }
+        .mini-cal-day {
+            height: 22px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 0.72rem;
+            border-radius: 5px;
+            color: var(--text-primary);
+            position: relative;
+        }
+        .mini-cal-day.other-month {
+            color: #475569;
+        }
+        .mini-cal-day.today {
+            outline: 1px solid var(--accent-color);
+            font-weight: 700;
+        }
+        .mini-cal-day.work-day {
+            background-color: rgba(239, 68, 68, 0.28);
+            border: 1px solid var(--danger-color);
+            color: #fecaca;
+            font-weight: 700;
+        }
+        .mini-cal-hint {
+            margin-top: 7px;
+            font-size: 0.68rem;
+            color: var(--text-secondary);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .work-dot {
+            display: inline-block;
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: var(--danger-color);
+            margin-right: 4px;
+        }
+
+        /* Velký modální kalendář pro úpravu pracovních dnů */
+        .calendar-modal-content {
+            max-width: 680px;
+            width: 94%;
+        }
+        .big-cal-topbar {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+        .big-cal-month-controls {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .big-cal-month-title {
+            font-size: 1.1rem;
+            font-weight: 700;
+            min-width: 165px;
+            text-align: center;
+        }
+        .big-cal-weekdays {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 6px;
+            text-align: center;
+            font-size: 0.8rem;
+            font-weight: 700;
+            color: var(--text-secondary);
+            margin-bottom: 6px;
+        }
+        .big-cal-grid {
+            display: grid;
+            grid-template-columns: repeat(7, 1fr);
+            gap: 6px;
+        }
+        .big-cal-day {
+            min-height: 62px;
+            background-color: #0f172a;
+            border: 1px solid var(--card-border);
+            border-radius: 8px;
+            padding: 6px 8px;
+            cursor: pointer;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            transition: border-color 0.15s, background-color 0.15s, transform 0.1s;
+        }
+        .big-cal-day:hover {
+            border-color: var(--accent-color);
+            transform: translateY(-1px);
+        }
+        .big-cal-day.other-month {
+            opacity: 0.4;
+        }
+        .big-cal-day.today {
+            border-color: var(--accent-color);
+            box-shadow: inset 0 0 0 1px var(--accent-color);
+        }
+        .big-cal-day.work-day {
+            background-color: rgba(239, 68, 68, 0.24);
+            border-color: var(--danger-color);
+        }
+        .big-cal-day-num {
+            font-size: 0.92rem;
+            font-weight: 700;
+            color: var(--text-primary);
+        }
+        .big-cal-work-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: #fca5a5;
+            background: rgba(239, 68, 68, 0.25);
+            border: 1px solid rgba(239, 68, 68, 0.5);
+            border-radius: 6px;
+            padding: 2px 6px;
+            align-self: flex-start;
+        }
+        .big-cal-footer {
+            margin-top: 14px;
+            padding-top: 12px;
+            border-top: 1px solid var(--card-border);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            flex-wrap: wrap;
+            gap: 10px;
+            font-size: 0.85rem;
+            color: var(--text-secondary);
+        }
+
         @media (max-width: 768px) {
             .sidebar { position: fixed; left: -290px; top: 0; bottom: 0; width: 290px; box-shadow: 4px 0 15px rgba(0,0,0,0.5); }
             .sidebar.open { transform: translateX(290px); }
@@ -531,7 +727,27 @@
         </div>
         <ul class="project-list" id="project-list-active"></ul>
 
-        <div class="project-section-title" style="margin-top: 25px; border-top: 1px solid var(--card-border); padding-top: 15px;">
+        <div class="project-section-title" style="margin-top: 18px; border-top: 1px solid var(--card-border); padding-top: 14px;">
+            <span><i class="fa-solid fa-calendar-days" style="color: var(--danger-color); margin-right: 4px;"></i> Kalendář</span>
+            <button class="btn-add-project" title="Zvětšit a upravit kalendář" onclick="event.stopPropagation(); openCalendarModal()"><i class="fa-solid fa-up-right-and-down-left-from-center"></i></button>
+        </div>
+        <div class="sidebar-calendar-box" id="sidebar-calendar-box" onclick="openCalendarModal()" title="Kliknutím zvětšíte a upravíte kalendář">
+            <div class="mini-cal-header">
+                <button type="button" class="mini-cal-nav-btn" title="Předchozí měsíc" onclick="event.stopPropagation(); changeCalendarMonth(-1)"><i class="fa-solid fa-chevron-left"></i></button>
+                <span id="mini-cal-month-label"></span>
+                <button type="button" class="mini-cal-nav-btn" title="Další měsíc" onclick="event.stopPropagation(); changeCalendarMonth(1)"><i class="fa-solid fa-chevron-right"></i></button>
+            </div>
+            <div class="cal-weekdays">
+                <span>Po</span><span>Út</span><span>St</span><span>Čt</span><span>Pá</span><span>So</span><span>Ne</span>
+            </div>
+            <div class="mini-cal-grid" id="mini-cal-grid"></div>
+            <div class="mini-cal-hint">
+                <span><span class="work-dot"></span>V práci</span>
+                <span><i class="fa-solid fa-maximize"></i> Upravit</span>
+            </div>
+        </div>
+
+        <div class="project-section-title" style="margin-top: 20px; border-top: 1px solid var(--card-border); padding-top: 15px;">
             <span><i class="fa-solid fa-box-archive"></i> Archiv</span>
         </div>
         <ul class="project-list" id="project-list-archived"></ul>
@@ -774,6 +990,40 @@
             <div style="display: flex; justify-content: flex-end; gap: 10px;">
                 <button class="btn btn-secondary" onclick="closeModal('modal-move')">Zrušit</button>
                 <button class="btn btn-primary" onclick="executeMoveItem()">Přesunout</button>
+            </div>
+        </div>
+    </div>
+
+
+    <!-- Modal pro zvětšený kalendář a označování dnů v práci -->
+    <div class="modal" id="modal-calendar" onclick="if(event.target === this) closeModal('modal-calendar')">
+        <div class="modal-content calendar-modal-content">
+            <div class="big-cal-topbar">
+                <div class="modal-header" style="margin-bottom: 0; display: flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-calendar-days" style="color: var(--danger-color);"></i>
+                    <span>Kalendář &amp; Dny v práci</span>
+                </div>
+                <div class="big-cal-month-controls">
+                    <button type="button" class="btn btn-secondary" style="padding: 6px 10px;" onclick="changeCalendarMonth(-1)" title="Předchozí měsíc"><i class="fa-solid fa-chevron-left"></i></button>
+                    <span class="big-cal-month-title" id="big-cal-month-label"></span>
+                    <button type="button" class="btn btn-secondary" style="padding: 6px 10px;" onclick="changeCalendarMonth(1)" title="Další měsíc"><i class="fa-solid fa-chevron-right"></i></button>
+                    <button type="button" class="btn btn-secondary" style="padding: 6px 10px;" onclick="resetCalendarToToday()" title="Aktuální měsíc">Dnes</button>
+                </div>
+            </div>
+
+            <div class="big-cal-weekdays">
+                <span>Pondělí</span><span>Úterý</span><span>Středa</span><span>Čtvrtek</span><span>Pátek</span><span>Sobota</span><span>Neděle</span>
+            </div>
+            <div class="big-cal-grid" id="big-cal-grid"></div>
+
+            <div class="big-cal-footer">
+                <div>
+                    <span class="work-dot"></span> Kliknutím na libovolný den přepnete označení <strong>V práci</strong> (červeně).
+                </div>
+                <div style="display: flex; gap: 8px;">
+                    <button type="button" class="btn btn-secondary" onclick="clearCurrentMonthWorkDays()"><i class="fa-solid fa-eraser"></i> Vymazat měsíc</button>
+                    <button type="button" class="btn btn-primary" onclick="closeModal('modal-calendar')">Hotovo</button>
+                </div>
             </div>
         </div>
     </div>
@@ -1903,6 +2153,179 @@
         function editCurrentProjectName() { if(currentProjectId && currentProjectId !== 'ALL_DEADLINES') openProjectModal(currentProjectId); }
         function escapeHtml(text) { return (text || '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;"); }
 
+
+        // --- KALENDÁŘ & OZNAČOVÁNÍ DNŮ V PRÁCI ---
+        const nowInitial = new Date();
+        let calYear = nowInitial.getFullYear();
+        let calMonth = nowInitial.getMonth(); // 0-11
+        let workDaysSet = new Set();
+
+        try {
+            const cachedWorkDays = JSON.parse(localStorage.getItem('cache_work_days') || '[]');
+            if (Array.isArray(cachedWorkDays)) {
+                workDaysSet = new Set(cachedWorkDays);
+            }
+        } catch (e) {
+            console.warn('Chyba při načítání cache pracovních dnů:', e);
+        }
+
+        function formatDateKey(year, monthIndex, day) {
+            const m = String(monthIndex + 1).padStart(2, '0');
+            const d = String(day).padStart(2, '0');
+            return `${year}-${m}-${d}`;
+        }
+
+        function isTodayKey(dateKey) {
+            const t = new Date();
+            return dateKey === formatDateKey(t.getFullYear(), t.getMonth(), t.getDate());
+        }
+
+        function saveWorkDaysCache() {
+            safeSaveCache('cache_work_days', Array.from(workDaysSet));
+        }
+
+        function toggleWorkDay(dateKey) {
+            if (!dateKey) return;
+            const willBeWorkDay = !workDaysSet.has(dateKey);
+            if (willBeWorkDay) {
+                workDaysSet.add(dateKey);
+            } else {
+                workDaysSet.delete(dateKey);
+            }
+            saveWorkDaysCache();
+            renderCalendars();
+
+            if (isFirebaseActive && db) {
+                const docRef = db.collection('workDays').doc(dateKey);
+                if (willBeWorkDay) {
+                    docRef.set({ date: dateKey, work: true }).catch(err => console.warn('Chyba zápisu pracovního dne do Firestore:', err));
+                } else {
+                    docRef.delete().catch(err => console.warn('Chyba mazání pracovního dne z Firestore:', err));
+                }
+            }
+        }
+
+        function clearCurrentMonthWorkDays() {
+            const prefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-`;
+            const keysToRemove = Array.from(workDaysSet).filter(k => k.startsWith(prefix));
+            if (keysToRemove.length === 0) return;
+            if (!confirm('Opravdu odstranit označení dnů v práci v tomto měsíci?')) return;
+
+            keysToRemove.forEach(k => workDaysSet.delete(k));
+            saveWorkDaysCache();
+            renderCalendars();
+
+            if (isFirebaseActive && db) {
+                keysToRemove.forEach(k => {
+                    db.collection('workDays').doc(k).delete().catch(err => console.warn('Chyba mazání dne z Firestore:', err));
+                });
+            }
+        }
+
+        function changeCalendarMonth(delta) {
+            calMonth += delta;
+            if (calMonth < 0) {
+                calMonth = 11;
+                calYear -= 1;
+            } else if (calMonth > 11) {
+                calMonth = 0;
+                calYear += 1;
+            }
+            renderCalendars();
+        }
+
+        function resetCalendarToToday() {
+            const t = new Date();
+            calYear = t.getFullYear();
+            calMonth = t.getMonth();
+            renderCalendars();
+        }
+
+        function openCalendarModal() {
+            renderCalendars();
+            document.getElementById('modal-calendar').style.display = 'flex';
+        }
+
+        function buildMonthCells(year, month) {
+            const firstOfMonth = new Date(year, month, 1);
+            const startOffset = (firstOfMonth.getDay() + 6) % 7; // Po=0 ... Ne=6
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            const daysInPrevMonth = new Date(year, month, 0).getDate();
+
+            const cells = [];
+            for (let i = startOffset - 1; i >= 0; i--) {
+                const d = daysInPrevMonth - i;
+                const prevM = month === 0 ? 11 : month - 1;
+                const prevY = month === 0 ? year - 1 : year;
+                cells.push({ day: d, year: prevY, month: prevM, otherMonth: true });
+            }
+            for (let d = 1; d <= daysInMonth; d++) {
+                cells.push({ day: d, year, month, otherMonth: false });
+            }
+            while (cells.length % 7 !== 0) {
+                const nextIdx = cells.length - (startOffset + daysInMonth) + 1;
+                const nextM = month === 11 ? 0 : month + 1;
+                const nextY = month === 11 ? year + 1 : year;
+                cells.push({ day: nextIdx, year: nextY, month: nextM, otherMonth: true });
+            }
+            return cells;
+        }
+
+        function renderCalendars() {
+            const monthLabelDate = new Date(calYear, calMonth, 1);
+            const rawLabel = monthLabelDate.toLocaleDateString('cs-CZ', { month: 'long', year: 'numeric' });
+            const formattedLabel = rawLabel.charAt(0).toUpperCase() + rawLabel.slice(1);
+
+            const miniLabel = document.getElementById('mini-cal-month-label');
+            const bigLabel = document.getElementById('big-cal-month-label');
+            if (miniLabel) miniLabel.textContent = formattedLabel;
+            if (bigLabel) bigLabel.textContent = formattedLabel;
+
+            const cells = buildMonthCells(calYear, calMonth);
+
+            const miniGrid = document.getElementById('mini-cal-grid');
+            if (miniGrid) {
+                miniGrid.innerHTML = '';
+                cells.forEach(c => {
+                    const key = formatDateKey(c.year, c.month, c.day);
+                    const isWork = workDaysSet.has(key);
+                    const classes = ['mini-cal-day'];
+                    if (c.otherMonth) classes.push('other-month');
+                    if (isTodayKey(key)) classes.push('today');
+                    if (isWork) classes.push('work-day');
+
+                    const div = document.createElement('div');
+                    div.className = classes.join(' ');
+                    div.textContent = c.day;
+                    if (isWork) div.title = `${key} – V práci`;
+                    miniGrid.appendChild(div);
+                });
+            }
+
+            const bigGrid = document.getElementById('big-cal-grid');
+            if (bigGrid) {
+                bigGrid.innerHTML = '';
+                cells.forEach(c => {
+                    const key = formatDateKey(c.year, c.month, c.day);
+                    const isWork = workDaysSet.has(key);
+                    const classes = ['big-cal-day'];
+                    if (c.otherMonth) classes.push('other-month');
+                    if (isTodayKey(key)) classes.push('today');
+                    if (isWork) classes.push('work-day');
+
+                    const cell = document.createElement('div');
+                    cell.className = classes.join(' ');
+                    cell.onclick = () => toggleWorkDay(key);
+                    cell.innerHTML = `
+                        <span class="big-cal-day-num">${c.day}</span>
+                        ${isWork ? '<span class="big-cal-work-badge">V práci</span>' : ''}
+                    `;
+                    bigGrid.appendChild(cell);
+                });
+            }
+        }
+
+        renderCalendars();
         renderProjects();
         renderGlobalAllDeadlinesView();
 
@@ -1944,6 +2367,21 @@
                 if (currentSubprojectId) renderExplorer();
             });
 
+            db.collection('workDays').onSnapshot(snap => {
+                const nextSet = new Set();
+                snap.docs.forEach(doc => {
+                    const data = doc.data() || {};
+                    if (data.work !== false) {
+                        nextSet.add(data.date || doc.id);
+                    }
+                });
+                workDaysSet = nextSet;
+                saveWorkDaysCache();
+                renderCalendars();
+            }, err => {
+                console.warn('Chyba při načítání pracovních dnů z Firestore:', err);
+            });
+
             db.collection('files').onSnapshot(snap => {
                 firebaseFiles = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 if (currentSubprojectId) renderExplorer();
@@ -1955,3 +2393,4 @@
     </script>
 </body>
 </html>
+Analyzuju data
