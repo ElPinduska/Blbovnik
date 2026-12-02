@@ -5,9 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Blbovník</title>
     
-    <!-- Ikona aplikace -->
-    <link rel="icon" type="image/jpeg" href="https://raw.githubusercontent.com/ElPinduska/Blbovnik-ulozene_soubory/main/photos/subproject_vraFpqN1I7hbqNg9XFpr/1794916581068_Blbovnik-ikona.jpg">
-    <link rel="apple-touch-icon" href="https://raw.githubusercontent.com/ElPinduska/Blbovnik-ulozene_soubory/main/photos/subproject_vraFpqN1I7hbqNg9XFpr/1794916581068_Blbovnik-ikona.jpg">
+    <!-- Ikona aplikace & PWA -->
+    <link rel="icon" type="image/svg+xml" href="./icon.svg">
+    <link rel="apple-touch-icon" href="./icon.svg">
+    <link rel="manifest" href="./manifest.json">
+    <meta name="theme-color" content="#1e293b">
 
     <!-- Google Fonts & Font Awesome Icons -->
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -507,7 +509,7 @@
     <aside class="sidebar" id="sidebar">
         <div class="sidebar-header">
             <div class="sidebar-brand">
-                <img src="https://raw.githubusercontent.com/ElPinduska/Blbovnik-ulozene_soubory/main/photos/subproject_vraFpqN1I7hbqNg9XFpr/1794916581068_Blbovnik-ikona.jpg" alt="Logo" class="app-logo">
+                <img src="./icon.svg" alt="Logo" class="app-logo">
                 <span>Blbovnik</span>
             </div>
             <button class="btn-close-sidebar" onclick="closeSidebar()"><i class="fa-solid fa-xmark"></i></button>
@@ -1323,7 +1325,7 @@
         }
 
         function sendPhotoToGitHub(base64Content, userChoiceName, exactBytes, token, subprojectId, folderId) {
-            const cleanName = (userChoiceName || 'fotka').trim().replace(/[\\/:*?"<>|]/g, '_');
+            const cleanName = (userChoiceName || 'fotka').trim().replace(/[\/:*?"<>|]/g, '_');
             const filePath = `photos/subproject_${subprojectId}/${Date.now()}_${cleanName}`;
             const encodedPath = filePath.split('/').map(part => encodeURIComponent(part)).join('/');
             const downloadUrl = `https://raw.githubusercontent.com/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/${GITHUB_CONFIG.branch}/${filePath.split('/').map(part => encodeURIComponent(part)).join('/')}`;
@@ -1377,7 +1379,9 @@
                 alert('Fotka byla úspěšně nahrána!');
             }).catch(err => {
                 console.error('Chyba při nahrávání fotky:', err);
-                alert('Fotku se nepodařilo nahrát.\n\n' + (err && err.message ? err.message : err));
+                alert('Fotku se nepodařilo nahrát.
+
+' + (err && err.message ? err.message : err));
             });
         }
 
@@ -1407,7 +1411,10 @@
                     const userChoiceName = prompt('Název fotky:', file.name);
                     if (!userChoiceName || !userChoiceName.trim()) return;
 
-                    const resizeChoice = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?\n\nOK = Zmenšit na Full HD\nZrušit = Nahrát v plné (původní) velikosti bez úprav");
+                    const resizeChoice = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?
+
+OK = Zmenšit na Full HD
+Zrušit = Nahrát v plné (původní) velikosti bez úprav");
 
                     const token = getGitHubToken();
                     if (!token) {
@@ -1477,7 +1484,9 @@
                     size: file.size
                 });
                 alert('Mobilní prohlížeč nedokázal přečíst vybranou fotografii: ' + detail +
-                    '\n\nZkuste fotografii nejprve uložit přímo do telefonu a vybrat ji z Galerie nebo Fotek.');
+                    '
+
+Zkuste fotografii nejprve uložit přímo do telefonu a vybrat ji z Galerie nebo Fotek.');
             };
 
             reader.onabort = function() {
