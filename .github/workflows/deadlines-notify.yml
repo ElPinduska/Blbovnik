@@ -1,0 +1,145 @@
+name: Blbovnik - Upozornění na termíny
+
+on:
+  schedule:
+    # Každý den v 07:00 UTC = 08:00 SEČ (v létě 09:00 SELČ)
+    - cron: '0 7 * * *'
+  workflow_dispatch: # Umožní ruční spuštění tlačítkem "Run workflow" pro otestování
+
+jobs:
+  check-deadlines:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Firestore tasks due in 3 days and notify via ntfy
+        env:
+          NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          FIREBASE_PROJECT_ID: blbovnik
+          DAYS_BEFORE: "3"
+        run: |
+          node -e '
+          const topic = process.env.NTFY_TOPIC;
+          const projectId = process.env.FIREBASE_PROJECT_ID;
+          const daysBefore = Number(process.env.DAYS_BEFORE || 3);
+
+          if (!topic) {
+            console.error("Chybí secret NTFY_TOPIC.");
+            process.exit(1);
+          }
+
+          function getTodayPartsInPrague() {
+            const formatter = new Intl.DateTimeFormat("en-CA", {
+              timeZone: "Europe/Prague",
+              year: "numeric",
+              month: "2-digit",
+              day: "2-digit"
+            });
+            const [y, m, d] = formatter.format(new Date()).split("-").map(Number);
+            return new Date(Date.UTC(y, m - 1, d));
+          }
+
+          function formatDateYYYYMMDD(utcDate) {
+            return utcDate.toISOString().slice(0, 10);
+          }
+
+          function parseField(val) {
+            if (!val) return null;
+            if ("stringValue" in val) return val.stringValue;
+            if ("booleanValue" in val) return val.booleanValue;
+            if ("integerValue" in val) return Number(val.integerValue);
+            if ("doubleValue" in val) return Number(val.doubleValue);
+            if ("nullValue" in val) return null;
+            return null;
+          }
+
+          async function run() {
+            const todayUtc = getTodayPartsInPrague();
+            const targetUtc = new Date(todayUtc.getTime() + daysBefore * 86400000);
+            const targetDateStr = formatDateYYYYMMDD(targetUtc);
+
+            const baseUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
+
+            const [tasksRes, subsRes, projsRes] = await Promise.all([
+              fetch(`${baseUrl}/tasks?pageSize=500`),
+              fetch(`${baseUrl}/subprojects?pageSize=500`),
+              fetch(`${baseUrl}/projects?pageSize=500`)
+            ]);
+
+            if (!tasksRes.ok) {
+              throw new Error(`Nepodařilo se načíst úkoly z Firestore (HTTP ${tasksRes.status}). Zkontrolujte pravidla čtení kolekce tasks.`);
+            }
+
+            const tasksData = await tasksRes.json();
+            const subsData = subsRes.ok ? await subsRes.json() : { documents: [] };
+            const projsData = projsRes.ok ? await projsRes.json() : { documents: [] };
+
+            const subMap = new Map();
+            for (const doc of (subsData.documents || [])) {
+              const id = doc.name.split("/").pop();
+              const f = doc.fields || {};
+              subMap.set(id, {
+                name: parseField(f.name) || "Podprojekt",
+                projectId: parseField(f.projectId) || ""
+              });
+            }
+
+            const projMap = new Map();
+            for (const doc of (projsData.documents || [])) {
+              const id = doc.name.split("/").pop();
+              const f = doc.fields || {};
+              projMap.set(id, parseField(f.name) || "Projekt");
+            }
+
+            const matched = [];
+            for (const doc of (tasksData.documents || [])) {
+              const f = doc.fields || {};
+              const completed = Boolean(parseField(f.completed));
+              const dueDate = String(parseField(f.dueDate) || "").slice(0, 10);
+              const title = String(parseField(f.title) || "Úkol").trim();
+              const description = String(parseField(f.description) || "").trim();
+              const subId = String(parseField(f.subprojectId) || "");
+
+              if (!completed && dueDate === targetDateStr) {
+                const sub = subMap.get(subId);
+                const projName = sub && projMap.get(sub.projectId) ? projMap.get(sub.projectId) : "";
+                const subName = sub ? sub.name : "";
+                const pathText = [projName, subName].filter(Boolean).join(" / ");
+                matched.push({ title, description, pathText, dueDate });
+              }
+            }
+
+            if (matched.length === 0) {
+              console.log(`Žádné nedokončené úkoly s termínem ${targetDateStr} (za ${daysBefore} dny).`);
+              return;
+            }
+
+            for (const item of matched) {
+              const header = item.pathText ? `${item.title} (${item.pathText})` : item.title;
+              const body = item.description
+                ? `Termín za ${daysBefore} dny (${item.dueDate})\n${item.description}`
+                : `Termín za ${daysBefore} dny (${item.dueDate})`;
+
+              const ntfyRes = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+                method: "POST",
+                headers: {
+                  "Title": Buffer.from(header, "utf8").toString("base64"),
+                  "X-Title-Base64": "true",
+                  "Priority": "default",
+                  "Tags": "calendar,bell"
+                },
+                body: body
+              });
+
+              // Pozn.: ntfy.sh očekává Title v ASCII nebo RFC2047; pošleme bezpečně přes X-Title nebo ASCII fallback
+              if (!ntfyRes.ok) {
+                throw new Error(`Chyba při odesílání na ntfy.sh (HTTP ${ntfyRes.status})`);
+              }
+            }
+
+            console.log(`Odesláno notifikací: ${matched.length}`);
+          }
+
+          run().catch(err => {
+            console.error(err);
+            process.exit(1);
+          });
+          '
