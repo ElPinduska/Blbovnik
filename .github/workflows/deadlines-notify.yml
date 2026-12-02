@@ -130,7 +130,7 @@ jobs:
 
             urgent.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
-            const lines = [`Vysoká priorita – termíny do ${daysBefore} dnů vč. prošlých (${urgent.length}):`];
+            const lines = [];
             for (const item of urgent) {
               const rel = describeRelativeDate(item.dueDate, todayUtc);
               const where = item.pathText ? ` [${item.pathText}]` : "";
