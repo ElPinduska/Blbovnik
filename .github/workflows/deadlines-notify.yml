@@ -10,16 +10,18 @@ jobs:
   check-deadlines:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Firestore tasks due up to 3 days ahead (including overdue) and notify via ntfy
+      - name: Check high-priority Firestore tasks due up to 3 days ahead (including overdue) and notify via ntfy
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           FIREBASE_PROJECT_ID: blbovnik
           DAYS_BEFORE: "3"
+          REQUIRED_PRIORITY: "p1"
         run: |
           node -e '
           const topic = process.env.NTFY_TOPIC;
           const projectId = process.env.FIREBASE_PROJECT_ID;
           const daysBefore = Number(process.env.DAYS_BEFORE || 3);
+          const requiredPriority = (process.env.REQUIRED_PRIORITY || "p1").trim();
 
           if (!topic) {
             console.error("Chybí secret NTFY_TOPIC.");
@@ -106,9 +108,11 @@ jobs:
               const completed = Boolean(parseField(f.completed));
               const dueDate = String(parseField(f.dueDate) || "").slice(0, 10);
               const title = String(parseField(f.title) || "Úkol").trim();
+              const priority = String(parseField(f.priority) || "p2").trim();
               const subId = String(parseField(f.subprojectId) || "");
 
               if (completed || !dueDate) continue;
+              if (priority !== requiredPriority) continue;
 
               if (dueDate <= cutoffDateStr) {
                 const sub = subMap.get(subId);
@@ -120,13 +124,13 @@ jobs:
             }
 
             if (urgent.length === 0) {
-              console.log(`Žádné nedokončené úkoly s termínem do ${cutoffDateStr}.`);
+              console.log(`Žádné nedokončené úkoly s prioritou ${requiredPriority} a termínem do ${cutoffDateStr}.`);
               return;
             }
 
             urgent.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
 
-            const lines = [`Termíny do ${daysBefore} dnů včetně prošlých (${urgent.length}):`];
+            const lines = [`Vysoká priorita – termíny do ${daysBefore} dnů vč. prošlých (${urgent.length}):`];
             for (const item of urgent) {
               const rel = describeRelativeDate(item.dueDate, todayUtc);
               const where = item.pathText ? ` [${item.pathText}]` : "";
