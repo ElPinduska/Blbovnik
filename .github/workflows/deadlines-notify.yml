@@ -4,24 +4,22 @@ on:
   schedule:
     # Každý den v 07:00 UTC = 08:00 SEČ (v létě 09:00 SELČ)
     - cron: '0 7 * * *'
-  workflow_dispatch:
+  workflow_dispatch: # Umožní ruční spuštění tlačítkem "Run workflow" pro otestování
 
 jobs:
   check-deadlines:
     runs-on: ubuntu-latest
     steps:
-      - name: Check Firestore tasks due in 3 days and overdue tasks
+      - name: Check Firestore tasks due up to 3 days ahead (including overdue) and notify via ntfy
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           FIREBASE_PROJECT_ID: blbovnik
           DAYS_BEFORE: "3"
-          NOTIFY_OVERDUE: "true"
         run: |
           node -e '
           const topic = process.env.NTFY_TOPIC;
           const projectId = process.env.FIREBASE_PROJECT_ID;
           const daysBefore = Number(process.env.DAYS_BEFORE || 3);
-          const notifyOverdue = process.env.NOTIFY_OVERDUE !== "false";
 
           if (!topic) {
             console.error("Chybí secret NTFY_TOPIC.");
@@ -53,26 +51,20 @@ jobs:
             return null;
           }
 
-          async function sendNtfy(title, lines, priority = "default", tags = "calendar,bell") {
-            const res = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
-              method: "POST",
-              headers: {
-                "Title": title,
-                "Priority": priority,
-                "Tags": tags
-              },
-              body: lines.join("\n")
-            });
-            if (!res.ok) {
-              throw new Error(`Chyba při odesílání na ntfy.sh (HTTP ${res.status})`);
-            }
+          function describeRelativeDate(dueStr, todayUtc) {
+            const [y, m, d] = dueStr.split("-").map(Number);
+            const dueUtc = new Date(Date.UTC(y, m - 1, d));
+            const diffDays = Math.round((dueUtc.getTime() - todayUtc.getTime()) / 86400000);
+            if (diffDays < 0) return `prošlé o ${Math.abs(diffDays)} d.`;
+            if (diffDays === 0) return "dnes";
+            if (diffDays === 1) return "zítra";
+            return `za ${diffDays} d.`;
           }
 
           async function run() {
             const todayUtc = getTodayPartsInPrague();
-            const todayStr = formatDateYYYYMMDD(todayUtc);
-            const targetUtc = new Date(todayUtc.getTime() + daysBefore * 86400000);
-            const targetDateStr = formatDateYYYYMMDD(targetUtc);
+            const cutoffUtc = new Date(todayUtc.getTime() + daysBefore * 86400000);
+            const cutoffDateStr = formatDateYYYYMMDD(cutoffUtc);
 
             const baseUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
 
@@ -107,53 +99,55 @@ jobs:
               projMap.set(id, parseField(f.name) || "Projekt");
             }
 
-            const upcoming = [];
-            const overdue = [];
+            const urgent = [];
 
             for (const doc of (tasksData.documents || [])) {
               const f = doc.fields || {};
               const completed = Boolean(parseField(f.completed));
               const dueDate = String(parseField(f.dueDate) || "").slice(0, 10);
               const title = String(parseField(f.title) || "Úkol").trim();
-              const description = String(parseField(f.description) || "").trim();
               const subId = String(parseField(f.subprojectId) || "");
 
               if (completed || !dueDate) continue;
 
-              const sub = subMap.get(subId);
-              const projName = sub && projMap.get(sub.projectId) ? projMap.get(sub.projectId) : "";
-              const subName = sub ? sub.name : "";
-              const pathText = [projName, subName].filter(Boolean).join(" / ");
-              const item = { title, description, pathText, dueDate };
-
-              if (dueDate === targetDateStr) {
-                upcoming.push(item);
-              } else if (notifyOverdue && dueDate < todayStr) {
-                overdue.push(item);
+              if (dueDate <= cutoffDateStr) {
+                const sub = subMap.get(subId);
+                const projName = sub && projMap.get(sub.projectId) ? projMap.get(sub.projectId) : "";
+                const subName = sub ? sub.name : "";
+                const pathText = [projName, subName].filter(Boolean).join(" / ");
+                urgent.push({ title, pathText, dueDate });
               }
             }
 
-            for (const item of upcoming) {
-              const titleLine = item.pathText ? `${item.title} (${item.pathText})` : item.title;
-              const lines = [
-                titleLine,
-                `Termín za ${daysBefore} dny (${item.dueDate})`
-              ];
-              if (item.description) lines.push(item.description);
-              await sendNtfy("Blbovnik", lines, "default", "calendar,bell");
+            if (urgent.length === 0) {
+              console.log(`Žádné nedokončené úkoly s termínem do ${cutoffDateStr}.`);
+              return;
             }
 
-            if (overdue.length > 0) {
-              overdue.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-              const lines = [`Prošlé nedokončené úkoly (${overdue.length}):`];
-              for (const item of overdue) {
-                const where = item.pathText ? ` [${item.pathText}]` : "";
-                lines.push(`• ${item.title}${where} – ${item.dueDate}`);
-              }
-              await sendNtfy("Blbovnik - Prošlé termíny", lines, "low", "warning");
+            urgent.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+
+            const lines = [`Termíny do ${daysBefore} dnů včetně prošlých (${urgent.length}):`];
+            for (const item of urgent) {
+              const rel = describeRelativeDate(item.dueDate, todayUtc);
+              const where = item.pathText ? ` [${item.pathText}]` : "";
+              lines.push(`• ${item.title}${where} – ${item.dueDate} (${rel})`);
             }
 
-            console.log(`Odesláno blížících se: ${upcoming.length}, prošlých v souhrnu: ${overdue.length}`);
+            const ntfyRes = await fetch(`https://ntfy.sh/${encodeURIComponent(topic)}`, {
+              method: "POST",
+              headers: {
+                "Title": "Blbovnik",
+                "Priority": "default",
+                "Tags": "calendar,bell"
+              },
+              body: lines.join("\n")
+            });
+
+            if (!ntfyRes.ok) {
+              throw new Error(`Chyba při odesílání na ntfy.sh (HTTP ${ntfyRes.status})`);
+            }
+
+            console.log(`Odesláno položek v souhrnu: ${urgent.length}`);
           }
 
           run().catch(err => {
