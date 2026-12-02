@@ -1379,9 +1379,7 @@
                 alert('Fotka byla úspěšně nahrána!');
             }).catch(err => {
                 console.error('Chyba při nahrávání fotky:', err);
-                alert('Fotku se nepodařilo nahrát.
-
-' + (err && err.message ? err.message : err));
+                alert('Fotku se nepodařilo nahrát.\n\n' + (err && err.message ? err.message : err));
             });
         }
 
@@ -1411,10 +1409,7 @@
                     const userChoiceName = prompt('Název fotky:', file.name);
                     if (!userChoiceName || !userChoiceName.trim()) return;
 
-                    const resizeChoice = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?
-
-OK = Zmenšit na Full HD
-Zrušit = Nahrát v plné (původní) velikosti bez úprav");
+                    const resizeChoice = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?\n\nOK = Zmenšit na Full HD\nZrušit = Nahrát v plné (původní) velikosti bez úprav");
 
                     const token = getGitHubToken();
                     if (!token) {
@@ -1484,9 +1479,7 @@ Zrušit = Nahrát v plné (původní) velikosti bez úprav");
                     size: file.size
                 });
                 alert('Mobilní prohlížeč nedokázal přečíst vybranou fotografii: ' + detail +
-                    '
-
-Zkuste fotografii nejprve uložit přímo do telefonu a vybrat ji z Galerie nebo Fotek.');
+                    '\n\nZkuste fotografii nejprve uložit přímo do telefonu a vybrat ji z Galerie nebo Fotek.');
             };
 
             reader.onabort = function() {
@@ -1912,6 +1905,12 @@ Zkuste fotografii nejprve uložit přímo do telefonu a vybrat ji z Galerie nebo
 
         renderProjects();
         renderGlobalAllDeadlinesView();
+
+        if ('serviceWorker' in navigator) {
+            window.addEventListener('load', () => {
+                navigator.serviceWorker.register('./sw.js').catch(() => {});
+            });
+        }
 
         if (isFirebaseActive) {
             db.collection('projects').onSnapshot(snap => {
