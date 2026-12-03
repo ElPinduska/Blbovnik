@@ -148,21 +148,6 @@
             max-height: 40vh;
         }
 
-        .drag-handle {
-            color: var(--text-secondary);
-            cursor: grab;
-            padding: 4px 6px;
-            border-radius: 6px;
-            touch-action: none;
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
-        }
-        .drag-handle:hover {
-            color: var(--text-primary);
-            background-color: rgba(255, 255, 255, 0.08);
-        }
-
         .project-item {
             display: flex;
             align-items: center;
@@ -494,6 +479,13 @@
         .photo-footer { padding: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
         .photo-info-row { display: flex; justify-content: space-between; align-items: center; width: 100%; }
         .size-tag { font-size: 0.75rem; color: var(--accent-color); background: rgba(56, 189, 248, 0.1); padding: 2px 6px; border-radius: 4px; }
+
+        .photo-upload-boxes {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+            gap: 14px;
+            margin-bottom: 20px;
+        }
 
         .editor-container-wrapper {
             background-color: #0f172a; border-radius: 10px; border: 1px solid var(--card-border); overflow: hidden;
@@ -959,22 +951,37 @@
                     </div>
                 </section>
 
-                <!-- SEKCE FOTEK S PŘIDANOU VELKOU NAHRÁVACÍ PLOCHOU (STEJNĚ JAKO U SOUBORŮ) -->
+                <!-- SEKCE FOTEK S MOŽNOSTÍ VYFOCENÍ I NAHRÁNÍ Z GALERIE -->
                 <section class="project-section">
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
                         <h2><i class="fa-solid fa-images" style="color: var(--photo-color);"></i> Fotky</h2>
-                        <label for="photo-input" class="btn btn-primary" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 8px;">
-                            <i class="fa-solid fa-camera"></i> Nahrát fotku
-                        </label>
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+                            <label for="photo-camera-input" class="btn btn-primary" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 8px; background-color: var(--photo-color); color: #ffffff;">
+                                <i class="fa-solid fa-camera"></i> Vyfotit
+                            </label>
+                            <label for="photo-input" class="btn btn-primary" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 8px;">
+                                <i class="fa-solid fa-image"></i> Nahrát fotku
+                            </label>
+                        </div>
+                        <input type="file" id="photo-camera-input" accept="image/*" capture="environment" style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
                         <input type="file" id="photo-input" accept="image/*" style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
                     </div>
 
-                    <!-- Velká nahrávací oblast pro fotky – 100% spolehlivá na mobilu -->
-                    <label for="photo-input-drag" class="upload-area" style="display: block; cursor: pointer; border-color: var(--photo-color);">
-                        <i class="fa-solid fa-camera-retro fa-2x" style="color: var(--photo-color); margin-bottom: 10px;"></i>
-                        <p>Klikněte sem pro nahrání fotky z galerie nebo pořízení fotoaparátem</p>
-                    </label>
-                    <input type="file" id="photo-input-drag" accept="image/*" style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
+                    <div class="photo-upload-boxes">
+                        <label for="photo-camera-input-box" class="upload-area" style="display: block; cursor: pointer; border-color: var(--photo-color); margin-bottom: 0;">
+                            <i class="fa-solid fa-camera fa-2x" style="color: var(--photo-color); margin-bottom: 10px;"></i>
+                            <p><strong>Vyfotit</strong></p>
+                            <span style="font-size: 0.8rem; color: var(--text-secondary);">Otevře přímo fotoaparát</span>
+                        </label>
+                        <input type="file" id="photo-camera-input-box" accept="image/*" capture="environment" style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
+
+                        <label for="photo-input-drag" class="upload-area" style="display: block; cursor: pointer; border-color: var(--accent-color); margin-bottom: 0;">
+                            <i class="fa-solid fa-photo-film fa-2x" style="color: var(--accent-color); margin-bottom: 10px;"></i>
+                            <p><strong>Nahrát fotku</strong></p>
+                            <span style="font-size: 0.8rem; color: var(--text-secondary);">Vybrat existující fotku z galerie / souborů</span>
+                        </label>
+                        <input type="file" id="photo-input-drag" accept="image/*" style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
+                    </div>
 
                     <div class="photo-grid" id="photo-grid"></div>
                 </section>
@@ -1335,37 +1342,9 @@
         document.addEventListener('touchend', finishGlobalTouchReorder);
         document.addEventListener('touchcancel', clearAllTouchDragState);
 
-        function bindTouchDragHandle(handleEl, cardEl, itemId, selector, onReorder) {
-            if (!handleEl) return;
-
-            handleEl.addEventListener('touchstart', (e) => {
-                const touch = e.touches && e.touches[0];
-                if (!touch) return;
-                e.stopPropagation();
-                clearAllTouchDragState();
-
-                activeTouchItem = {
-                    element: cardEl,
-                    itemId,
-                    selector,
-                    onReorder,
-                    startX: touch.clientX,
-                    startY: touch.clientY,
-                    dragging: true,
-                    targetId: null,
-                    timer: null
-                };
-                suppressNextClick = true;
-                cardEl.classList.add('touch-dragging');
-                if (navigator.vibrate) {
-                    try { navigator.vibrate(20); } catch (_) {}
-                }
-            }, { passive: true });
-        }
-
         function attachTouchReorder(element, itemId, selector, onReorder) {
             element.addEventListener('touchstart', (e) => {
-                if (e.target && e.target.closest('button, input, textarea, select, a, label, .btn-icon, .drag-handle')) return;
+                if (e.target && e.target.closest('button, input, textarea, select, a, label, .btn-icon')) return;
                 const touch = e.touches && e.touches[0];
                 if (!touch) return;
 
@@ -1462,11 +1441,7 @@
                     if (suppressNextClick) return;
                     selectProject(p.id);
                 };
-                const handleHtml = !p.archived ? `<span class="drag-handle" title="Přesunout"><i class="fa-solid fa-grip-lines"></i></span>` : '';
-                li.innerHTML = `<div class="project-info"><div class="project-color" style="background-color: ${p.color || '#38bdf8'}"></div><span>${escapeHtml(p.name || '')}</span></div>${handleHtml}`;
-                if (!p.archived) {
-                    bindTouchDragHandle(li.querySelector('.drag-handle'), li, p.id, '#project-list-active .project-item', applyProjectOrder);
-                }
+                li.innerHTML = `<div class="project-info"><div class="project-color" style="background-color: ${p.color || '#38bdf8'}"></div><span>${escapeHtml(p.name || '')}</span></div>`;
                 (p.archived ? archivedList : activeList).appendChild(li);
             });
 
@@ -1710,19 +1685,15 @@
                 };
 
                 card.innerHTML = `
-                    <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px;">
-                        <div style="display: flex; align-items: center; gap: 10px;">
-                            <div class="project-color" style="background-color: ${sp.color || '#38bdf8'}"></div>
-                            <span style="font-weight: 600; font-size: 1.05rem;">${escapeHtml(sp.name || '')}</span>
-                        </div>
-                        <span class="drag-handle" title="Přesunout"><i class="fa-solid fa-grip-lines"></i></span>
+                    <div style="display: flex; align-items: center; gap: 10px;">
+                        <div class="project-color" style="background-color: ${sp.color || '#38bdf8'}"></div>
+                        <span style="font-weight: 600; font-size: 1.05rem;">${escapeHtml(sp.name || '')}</span>
                     </div>
                     <div style="display: flex; justify-content: flex-end; gap: 5px; margin-top: 10px;">
                         <button class="btn-icon" title="Upravit" onclick="event.stopPropagation(); openSubprojectModal('${sp.id}')"><i class="fa-solid fa-pen"></i></button>
                         <button class="btn-icon" style="color: var(--danger-color);" title="Smazat" onclick="event.stopPropagation(); deleteSubproject('${sp.id}')"><i class="fa-solid fa-trash"></i></button>
                     </div>
                 `;
-                bindTouchDragHandle(card.querySelector('.drag-handle'), card, sp.id, '#subproject-grid .subproject-card', applySubprojectOrder);
                 grid.appendChild(card);
             });
         }
@@ -1810,7 +1781,6 @@
                 card.innerHTML = `
                     <div class="task-main-row">
                         <div class="task-left">
-                            <span class="drag-handle" title="Přesunout"><i class="fa-solid fa-grip-lines"></i></span>
                             <input type="checkbox" class="task-checkbox" style="width:20px;height:20px;accent-color:var(--accent-color);cursor:pointer;" ${t.completed ? 'checked' : ''} onchange="toggleTask('${t.id}', this.checked)">
                             <span class="task-title ${t.completed ? 'completed' : ''}">${escapeHtml(t.title || '')}</span>
                         </div>
@@ -1823,7 +1793,6 @@
                     </div>
                     ${descHtml}
                 `;
-                bindTouchDragHandle(card.querySelector('.drag-handle'), card, t.id, '#tasks-container .task-card', applyTaskOrder);
                 container.appendChild(card);
             });
         }
