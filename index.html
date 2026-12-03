@@ -1,3 +1,8 @@
+
+
+
+Ikona aplikace HTML
+index_9
 <!DOCTYPE html>
 <html lang="cs">
 <head>
@@ -571,6 +576,12 @@
             color: #fecaca;
             font-weight: 700;
         }
+        .mini-cal-day.vacation-day {
+            background-color: rgba(34, 197, 94, 0.28);
+            border: 1px solid var(--success-color);
+            color: #bbf7d0;
+            font-weight: 700;
+        }
         .mini-cal-hint {
             margin-top: 7px;
             font-size: 0.68rem;
@@ -654,6 +665,20 @@
             background-color: rgba(239, 68, 68, 0.24);
             border-color: var(--danger-color);
         }
+        .big-cal-day.vacation-day {
+            background-color: rgba(34, 197, 94, 0.24);
+            border-color: var(--success-color);
+        }
+        .big-cal-day.long-pressing {
+            transform: scale(0.96);
+            box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.7);
+        }
+        .big-cal-day.edit-mode {
+            user-select: none;
+            -webkit-user-select: none;
+            -webkit-touch-callout: none;
+            touch-action: manipulation;
+        }
         .big-cal-day-num {
             font-size: 0.92rem;
             font-weight: 700;
@@ -665,6 +690,16 @@
             color: #fca5a5;
             background: rgba(239, 68, 68, 0.25);
             border: 1px solid rgba(239, 68, 68, 0.5);
+            border-radius: 6px;
+            padding: 2px 6px;
+            align-self: flex-start;
+        }
+        .big-cal-vacation-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: #86efac;
+            background: rgba(34, 197, 94, 0.25);
+            border: 1px solid rgba(34, 197, 94, 0.5);
             border-radius: 6px;
             padding: 2px 6px;
             align-self: flex-start;
@@ -716,7 +751,8 @@
             .big-cal-day-num {
                 font-size: 0.78rem;
             }
-            .big-cal-work-badge {
+            .big-cal-work-badge,
+            .big-cal-vacation-badge {
                 font-size: 0.56rem;
                 padding: 1px 3px;
                 border-radius: 4px;
@@ -774,7 +810,7 @@
             </div>
             <div class="mini-cal-grid" id="mini-cal-grid"></div>
             <div class="mini-cal-hint">
-                <span><span class="work-dot"></span>V práci</span>
+                <span><span class="work-dot"></span>Práce <span class="work-dot" style="background-color: var(--success-color); margin-left: 6px;"></span>Dov</span>
                 <span><i class="fa-solid fa-maximize"></i> Upravit</span>
             </div>
         </div>
@@ -1050,7 +1086,7 @@
 
             <div class="big-cal-footer">
                 <div>
-                    <span class="work-dot"></span> Kliknutím na libovolný den přepnete označení <strong>V práci</strong> (červeně).
+                    <span class="work-dot"></span> Kliknutím přepnete <strong>Práce</strong> (červeně), dlouhým podržením <strong>Dov</strong> (zeleně).
                 </div>
                 <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                     <button type="button" class="btn btn-secondary" id="btn-toggle-calendar-edit" onclick="toggleCalendarEditMode()"><i class="fa-solid fa-pen"></i> Změna</button>
@@ -2191,6 +2227,7 @@
         let calYear = nowInitial.getFullYear();
         let calMonth = nowInitial.getMonth(); // 0-11
         let workDaysSet = new Set();
+        let vacationDaysSet = new Set();
 
         try {
             const cachedWorkDays = JSON.parse(localStorage.getItem('cache_work_days') || '[]');
@@ -2199,6 +2236,15 @@
             }
         } catch (e) {
             console.warn('Chyba při načítání cache pracovních dnů:', e);
+        }
+
+        try {
+            const cachedVacationDays = JSON.parse(localStorage.getItem('cache_vacation_days') || '[]');
+            if (Array.isArray(cachedVacationDays)) {
+                vacationDaysSet = new Set(cachedVacationDays);
+            }
+        } catch (e) {
+            console.warn('Chyba při načítání cache dnů dovolené:', e);
         }
 
         function formatDateKey(year, monthIndex, day) {
@@ -2216,7 +2262,15 @@
             safeSaveCache('cache_work_days', Array.from(workDaysSet));
         }
 
+        function saveVacationDaysCache() {
+            safeSaveCache('cache_vacation_days', Array.from(vacationDaysSet));
+        }
+
         let calendarEditMode = false;
+        let longPressTimer = null;
+        let longPressTriggered = false;
+        let pressStartX = 0;
+        let pressStartY = 0;
 
         function toggleCalendarEditMode() {
             calendarEditMode = !calendarEditMode;
@@ -2229,35 +2283,79 @@
             const willBeWorkDay = !workDaysSet.has(dateKey);
             if (willBeWorkDay) {
                 workDaysSet.add(dateKey);
+                vacationDaysSet.delete(dateKey);
             } else {
                 workDaysSet.delete(dateKey);
             }
             saveWorkDaysCache();
+            saveVacationDaysCache();
             renderCalendars();
 
             if (isFirebaseActive && db) {
                 const docRef = db.collection('workDays').doc(dateKey);
                 if (willBeWorkDay) {
                     docRef.set({ date: dateKey, work: true }).catch(err => console.warn('Chyba zápisu pracovního dne do Firestore:', err));
+                    db.collection('vacationDays').doc(dateKey).delete().catch(() => {});
                 } else {
                     docRef.delete().catch(err => console.warn('Chyba mazání pracovního dne z Firestore:', err));
                 }
             }
         }
 
-        function clearCurrentMonthWorkDays() {
-            const prefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-`;
-            const keysToRemove = Array.from(workDaysSet).filter(k => k.startsWith(prefix));
-            if (keysToRemove.length === 0) return;
-            if (!confirm('Opravdu odstranit označení dnů v práci v tomto měsíci?')) return;
-
-            keysToRemove.forEach(k => workDaysSet.delete(k));
+        function toggleVacationDay(dateKey) {
+            if (!calendarEditMode) return;
+            if (!dateKey) return;
+            const willBeVacationDay = !vacationDaysSet.has(dateKey);
+            if (willBeVacationDay) {
+                vacationDaysSet.add(dateKey);
+                workDaysSet.delete(dateKey);
+            } else {
+                vacationDaysSet.delete(dateKey);
+            }
+            saveVacationDaysCache();
             saveWorkDaysCache();
             renderCalendars();
 
             if (isFirebaseActive && db) {
-                keysToRemove.forEach(k => {
+                const docRef = db.collection('vacationDays').doc(dateKey);
+                if (willBeVacationDay) {
+                    docRef.set({ date: dateKey, vacation: true }).catch(err => console.warn('Chyba zápisu dne dovolené do Firestore:', err));
+                    db.collection('workDays').doc(dateKey).delete().catch(() => {});
+                } else {
+                    docRef.delete().catch(err => console.warn('Chyba mazání dne dovolené z Firestore:', err));
+                }
+            }
+        }
+
+        function clearLongPress(cellEl) {
+            if (longPressTimer) {
+                clearTimeout(longPressTimer);
+                longPressTimer = null;
+            }
+            if (cellEl) {
+                cellEl.classList.remove('long-pressing');
+            }
+        }
+
+        function clearCurrentMonthWorkDays() {
+            const prefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-`;
+            const workKeysToRemove = Array.from(workDaysSet).filter(k => k.startsWith(prefix));
+            const vacKeysToRemove = Array.from(vacationDaysSet).filter(k => k.startsWith(prefix));
+            if (workKeysToRemove.length === 0 && vacKeysToRemove.length === 0) return;
+            if (!confirm('Opravdu odstranit označení dnů v práci a dovolené v tomto měsíci?')) return;
+
+            workKeysToRemove.forEach(k => workDaysSet.delete(k));
+            vacKeysToRemove.forEach(k => vacationDaysSet.delete(k));
+            saveWorkDaysCache();
+            saveVacationDaysCache();
+            renderCalendars();
+
+            if (isFirebaseActive && db) {
+                workKeysToRemove.forEach(k => {
                     db.collection('workDays').doc(k).delete().catch(err => console.warn('Chyba mazání dne z Firestore:', err));
+                });
+                vacKeysToRemove.forEach(k => {
+                    db.collection('vacationDays').doc(k).delete().catch(err => console.warn('Chyba mazání dovolené z Firestore:', err));
                 });
             }
         }
@@ -2330,15 +2428,18 @@
                 cells.forEach(c => {
                     const key = formatDateKey(c.year, c.month, c.day);
                     const isWork = workDaysSet.has(key);
+                    const isVacation = !isWork && vacationDaysSet.has(key);
                     const classes = ['mini-cal-day'];
                     if (c.otherMonth) classes.push('other-month');
                     if (isTodayKey(key)) classes.push('today');
                     if (isWork) classes.push('work-day');
+                    if (isVacation) classes.push('vacation-day');
 
                     const div = document.createElement('div');
                     div.className = classes.join(' ');
                     div.textContent = c.day;
                     if (isWork) div.title = `${key} – V práci`;
+                    else if (isVacation) div.title = `${key} – Dovolená`;
                     miniGrid.appendChild(div);
                 });
             }
@@ -2361,17 +2462,98 @@
                 cells.forEach(c => {
                     const key = formatDateKey(c.year, c.month, c.day);
                     const isWork = workDaysSet.has(key);
+                    const isVacation = !isWork && vacationDaysSet.has(key);
                     const classes = ['big-cal-day'];
                     if (c.otherMonth) classes.push('other-month');
                     if (isTodayKey(key)) classes.push('today');
                     if (isWork) classes.push('work-day');
+                    if (isVacation) classes.push('vacation-day');
+                    if (calendarEditMode) classes.push('edit-mode');
 
                     const cell = document.createElement('div');
                     cell.className = classes.join(' ');
-                    cell.onclick = () => toggleWorkDay(key);
+
+                    const startPress = (clientX, clientY) => {
+                        if (!calendarEditMode) return;
+                        longPressTriggered = false;
+                        pressStartX = clientX;
+                        pressStartY = clientY;
+                        cell.classList.add('long-pressing');
+                        longPressTimer = setTimeout(() => {
+                            longPressTriggered = true;
+                            cell.classList.remove('long-pressing');
+                            toggleVacationDay(key);
+                        }, 500);
+                    };
+
+                    const movePress = (clientX, clientY) => {
+                        if (!longPressTimer) return;
+                        if (Math.abs(clientX - pressStartX) > 10 || Math.abs(clientY - pressStartY) > 10) {
+                            clearLongPress(cell);
+                        }
+                    };
+
+                    const endPress = () => {
+                        if (!calendarEditMode) return;
+                        const wasLongPress = longPressTriggered;
+                        clearLongPress(cell);
+                        if (!wasLongPress) {
+                            toggleWorkDay(key);
+                        }
+                    };
+
+                    cell.addEventListener('touchstart', (e) => {
+                        if (!calendarEditMode) return;
+                        const t = e.touches && e.touches[0];
+                        if (t) startPress(t.clientX, t.clientY);
+                    }, { passive: true });
+
+                    cell.addEventListener('touchmove', (e) => {
+                        if (!calendarEditMode) return;
+                        const t = e.touches && e.touches[0];
+                        if (t) movePress(t.clientX, t.clientY);
+                    }, { passive: true });
+
+                    cell.addEventListener('touchend', (e) => {
+                        if (!calendarEditMode) return;
+                        e.preventDefault();
+                        endPress();
+                    });
+
+                    cell.addEventListener('touchcancel', () => {
+                        clearLongPress(cell);
+                    });
+
+                    cell.addEventListener('mousedown', (e) => {
+                        if (!calendarEditMode || e.button !== 0) return;
+                        startPress(e.clientX, e.clientY);
+                    });
+
+                    cell.addEventListener('mousemove', (e) => {
+                        if (!calendarEditMode) return;
+                        movePress(e.clientX, e.clientY);
+                    });
+
+                    cell.addEventListener('mouseup', (e) => {
+                        if (!calendarEditMode || e.button !== 0) return;
+                        endPress();
+                    });
+
+                    cell.addEventListener('mouseleave', () => {
+                        clearLongPress(cell);
+                    });
+
+                    cell.addEventListener('contextmenu', (e) => {
+                        if (calendarEditMode) e.preventDefault();
+                    });
+
+                    const badgeHtml = isWork
+                        ? '<span class="big-cal-work-badge">Práce</span>'
+                        : (isVacation ? '<span class="big-cal-vacation-badge">Dov</span>' : '');
+
                     cell.innerHTML = `
                         <span class="big-cal-day-num">${c.day}</span>
-                        ${isWork ? '<span class="big-cal-work-badge">Práce</span>' : ''}
+                        ${badgeHtml}
                     `;
                     bigGrid.appendChild(cell);
                 });
@@ -2435,6 +2617,21 @@
                 console.warn('Chyba při načítání pracovních dnů z Firestore:', err);
             });
 
+            db.collection('vacationDays').onSnapshot(snap => {
+                const nextSet = new Set();
+                snap.docs.forEach(doc => {
+                    const data = doc.data() || {};
+                    if (data.vacation !== false) {
+                        nextSet.add(data.date || doc.id);
+                    }
+                });
+                vacationDaysSet = nextSet;
+                saveVacationDaysCache();
+                renderCalendars();
+            }, err => {
+                console.warn('Chyba při načítání dnů dovolené z Firestore:', err);
+            });
+
             db.collection('files').onSnapshot(snap => {
                 firebaseFiles = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 if (currentSubprojectId) renderExplorer();
@@ -2446,3 +2643,4 @@
     </script>
 </body>
 </html>
+Zpracováno a analyzováno v kódu
