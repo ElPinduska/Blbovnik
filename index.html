@@ -689,6 +689,43 @@
             .btn-close-sidebar { display: block; }
             .top-nav { padding: 12px 15px; }
             .content-body { padding: 15px; }
+
+            .calendar-modal-content {
+                width: 96%;
+                max-width: 96%;
+                padding: 14px 10px;
+                max-height: 92vh;
+                overflow-y: auto;
+            }
+            .big-cal-month-title {
+                font-size: 0.95rem;
+                min-width: 120px;
+            }
+            .big-cal-weekdays {
+                gap: 2px;
+                font-size: 0.65rem;
+            }
+            .big-cal-grid {
+                gap: 3px;
+            }
+            .big-cal-day {
+                min-height: 44px;
+                padding: 4px 3px;
+                border-radius: 6px;
+            }
+            .big-cal-day-num {
+                font-size: 0.78rem;
+            }
+            .big-cal-work-badge {
+                font-size: 0.56rem;
+                padding: 1px 3px;
+                border-radius: 4px;
+                line-height: 1.15;
+                white-space: nowrap;
+                max-width: 100%;
+                overflow: hidden;
+                text-overflow: ellipsis;
+            }
         }
     </style>
 </head>
@@ -1150,7 +1187,6 @@
             const lowerName = (fileName || '').toLowerCase();
             let targetUrl = url;
 
-            // Pro PDF, PPTX a PPT použijeme Google Docs Viewer – otevře se online náhled bez stahování do telefonu
             if (lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt')) {
                 targetUrl = `https://docs.google.com/gview?url=${encodeURIComponent(url)}&embedded=true`;
             }
@@ -2335,7 +2371,7 @@
                     cell.onclick = () => toggleWorkDay(key);
                     cell.innerHTML = `
                         <span class="big-cal-day-num">${c.day}</span>
-                        ${isWork ? '<span class="big-cal-work-badge">V práci</span>' : ''}
+                        ${isWork ? '<span class="big-cal-work-badge">Práce</span>' : ''}
                     `;
                     bigGrid.appendChild(cell);
                 });
