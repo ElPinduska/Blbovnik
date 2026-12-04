@@ -157,7 +157,7 @@
             margin-bottom: 6px;
             cursor: grab;
             color: var(--text-secondary);
-            transition: background-color 0.2s, color 0.2s;
+            transition: background-color 0.2s, color 0.2s, transform 0.15s, border-color 0.15s;
         }
 
         .project-item:active { cursor: grabbing; }
@@ -165,6 +165,19 @@
         .project-item:hover, .project-item.active { background-color: #334155; color: var(--text-primary); }
         .project-item.active { border-left: 4px solid var(--accent-color); }
         .project-item.archived { opacity: 0.75; font-style: italic; }
+
+        .touch-dragging {
+            opacity: 0.75 !important;
+            transform: scale(1.03);
+            outline: 2px solid var(--accent-color);
+            background-color: #1e293b !important;
+            z-index: 50;
+        }
+
+        .touch-drop-target {
+            border: 2px dashed var(--accent-color) !important;
+            background-color: rgba(56, 189, 248, 0.12) !important;
+        }
 
         .project-info {
             display: flex;
@@ -370,7 +383,7 @@
             flex-direction: column;
             justify-content: space-between;
             min-height: 110px;
-            transition: border-color 0.2s;
+            transition: border-color 0.2s, transform 0.15s;
         }
 
         .subproject-card:active { cursor: grabbing; }
@@ -387,6 +400,7 @@
             flex-direction: column;
             gap: 10px;
             cursor: grab;
+            transition: border-color 0.15s, transform 0.15s;
         }
         .task-card:active { cursor: grabbing; }
         .task-card.dragging { opacity: 0.4; }
@@ -497,7 +511,6 @@
         .config-warning {
             background-color: rgba(245, 158, 11, 0.15); border: 1px solid var(--warning-color); color: #fbbf24; padding: 12px 18px; border-radius: 8px; margin-bottom: 20px; display: flex; align-items: center; gap: 12px; font-size: 0.9rem;
         }
-
 
         /* Sidebar Kalendář */
         .sidebar-calendar-box {
@@ -912,7 +925,7 @@
                     </div>
                 </section>
 
-                <!-- SEKCE FOTEK S MOŽNOSTÍ VYFOCENÍ I NAHRÁNÍ Z GALERIE (1 I VÍCE FOTEK) -->
+                <!-- SEKCE FOTEK -->
                 <section class="project-section">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
                         <h2><i class="fa-solid fa-images" style="color: var(--photo-color);"></i> Fotky</h2>
@@ -1078,7 +1091,6 @@
             </div>
         </div>
     </div>
-
 
     <!-- Modal pro zvětšený kalendář a označování dnů v práci -->
     <div class="modal" id="modal-calendar" onclick="if(event.target === this) closeModal('modal-calendar')">
@@ -1250,17 +1262,97 @@
             }
         }
 
-        let draggedProjId = null;
-        function handleProjDragStart(e, id) { draggedProjId = id; e.dataTransfer.effectAllowed = 'move'; setTimeout(() => e.target.classList.add('dragging'), 0); }
-        function handleProjDragEnd(e) { e.target.classList.remove('dragging'); draggedProjId = null; }
-        function handleProjDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
-        function handleProjDrop(e, targetId) {
-            e.preventDefault();
-            if (!draggedProjId || draggedProjId === targetId) return;
+        // --- UNIVERZÁLNÍ DOTYKOVÉ PŘESOUVÁNÍ PRO MOBIL (LONG-PRESS + DRAG) ---
+        function attachTouchReorder(element, itemId, selector, onReorder) {
+            let holdTimer = null;
+            let isDragging = false;
+            let startX = 0;
+            let startY = 0;
+            let currentTargetEl = null;
+
+            const clearVisuals = () => {
+                element.classList.remove('touch-dragging');
+                document.querySelectorAll('.touch-drop-target').forEach(el => el.classList.remove('touch-drop-target'));
+                currentTargetEl = null;
+            };
+
+            element.addEventListener('touchstart', (e) => {
+                if (e.target.closest('button, input, a, label')) return;
+                if (e.touches.length !== 1) return;
+
+                startX = e.touches[0].clientX;
+                startY = e.touches[0].clientY;
+                isDragging = false;
+
+                holdTimer = setTimeout(() => {
+                    isDragging = true;
+                    element.classList.add('touch-dragging');
+                    if (navigator.vibrate) navigator.vibrate(30);
+                }, 250);
+            }, { passive: true });
+
+            element.addEventListener('touchmove', (e) => {
+                if (!holdTimer && !isDragging) return;
+                const touch = e.touches[0];
+
+                if (!isDragging) {
+                    if (Math.abs(touch.clientX - startX) > 10 || Math.abs(touch.clientY - startY) > 10) {
+                        clearTimeout(holdTimer);
+                        holdTimer = null;
+                    }
+                    return;
+                }
+
+                if (e.cancelable) e.preventDefault();
+
+                const elBelow = document.elementFromPoint(touch.clientX, touch.clientY);
+                const targetCard = elBelow ? elBelow.closest(selector) : null;
+
+                if (currentTargetEl && currentTargetEl !== targetCard) {
+                    currentTargetEl.classList.remove('touch-drop-target');
+                }
+
+                if (targetCard && targetCard !== element && targetCard.dataset.dragId) {
+                    currentTargetEl = targetCard;
+                    currentTargetEl.classList.add('touch-drop-target');
+                } else {
+                    currentTargetEl = null;
+                }
+            }, { passive: false });
+
+            element.addEventListener('touchend', (e) => {
+                if (holdTimer) {
+                    clearTimeout(holdTimer);
+                    holdTimer = null;
+                }
+                if (isDragging) {
+                    if (e.cancelable) e.preventDefault();
+                    const targetId = currentTargetEl ? currentTargetEl.dataset.dragId : null;
+                    clearVisuals();
+                    isDragging = false;
+                    if (targetId && targetId !== itemId) {
+                        onReorder(itemId, targetId);
+                    }
+                }
+            });
+
+            element.addEventListener('touchcancel', () => {
+                if (holdTimer) {
+                    clearTimeout(holdTimer);
+                    holdTimer = null;
+                }
+                clearVisuals();
+                isDragging = false;
+            });
+        }
+
+        // --- PŘESUN PROJEKTŮ ---
+        function reorderProjects(sourceId, targetId) {
+            if (!sourceId || !targetId || sourceId === targetId) return;
             let projects = isFirebaseActive ? firebaseProjects : localProjects;
             let active = projects.filter(p => !p.archived);
             active.sort((a, b) => (a.order || 0) - (b.order || 0));
-            const dIdx = active.findIndex(p => p.id === draggedProjId);
+            const dIdx = active.findIndex(p => p.id === sourceId);
             const tIdx = active.findIndex(p => p.id === targetId);
             if (dIdx === -1 || tIdx === -1) return;
             const [moved] = active.splice(dIdx, 1);
@@ -1270,6 +1362,15 @@
                 if (isFirebaseActive) db.collection('projects').doc(p.id).update({ order: idx });
             });
             renderProjects();
+        }
+
+        let draggedProjId = null;
+        function handleProjDragStart(e, id) { draggedProjId = id; e.dataTransfer.effectAllowed = 'move'; setTimeout(() => e.target.classList.add('dragging'), 0); }
+        function handleProjDragEnd(e) { e.target.classList.remove('dragging'); draggedProjId = null; }
+        function handleProjDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+        function handleProjDrop(e, targetId) {
+            e.preventDefault();
+            reorderProjects(draggedProjId, targetId);
         }
 
         function renderProjects() {
@@ -1287,11 +1388,13 @@
                 const li = document.createElement('li');
                 li.className = `project-item ${p.id === currentProjectId ? 'active' : ''} ${p.archived ? 'archived' : ''}`;
                 if (!p.archived) {
+                    li.dataset.dragId = p.id;
                     li.setAttribute('draggable', 'true');
                     li.ondragstart = (e) => handleProjDragStart(e, p.id);
                     li.ondragend = (e) => handleProjDragEnd(e);
                     li.ondragover = (e) => handleProjDragOver(e);
                     li.ondrop = (e) => handleProjDrop(e, p.id);
+                    attachTouchReorder(li, p.id, '#project-list-active .project-item', reorderProjects);
                 }
                 li.onclick = () => selectProject(p.id);
                 li.innerHTML = `<div class="project-info"><div class="project-color" style="background-color: ${p.color || '#38bdf8'}"></div><span>${escapeHtml(p.name || '')}</span></div>`;
@@ -1481,16 +1584,12 @@
             });
         }
 
-        let draggedSubProjId = null;
-        function handleSubDragStart(e, id) { draggedSubProjId = id; e.dataTransfer.effectAllowed = 'move'; setTimeout(() => e.target.classList.add('dragging'), 0); }
-        function handleSubDragEnd(e) { e.target.classList.remove('dragging'); draggedSubProjId = null; }
-        function handleSubDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
-        function handleSubDrop(e, targetId) {
-            e.preventDefault();
-            if (!draggedSubProjId || draggedSubProjId === targetId) return;
+        // --- PŘESUN PODPROJEKTŮ ---
+        function reorderSubprojects(sourceId, targetId) {
+            if (!sourceId || !targetId || sourceId === targetId) return;
             let subs = (isFirebaseActive ? firebaseSubprojects : localSubprojects).filter(s => s.projectId === currentProjectId);
             subs.sort((a, b) => (a.order || 0) - (b.order || 0));
-            const dIdx = subs.findIndex(s => s.id === draggedSubProjId);
+            const dIdx = subs.findIndex(s => s.id === sourceId);
             const tIdx = subs.findIndex(s => s.id === targetId);
             if (dIdx === -1 || tIdx === -1) return;
             const [moved] = subs.splice(dIdx, 1);
@@ -1500,6 +1599,15 @@
                 if (isFirebaseActive) db.collection('subprojects').doc(s.id).update({ order: idx });
             });
             renderSubprojects();
+        }
+
+        let draggedSubProjId = null;
+        function handleSubDragStart(e, id) { draggedSubProjId = id; e.dataTransfer.effectAllowed = 'move'; setTimeout(() => e.target.classList.add('dragging'), 0); }
+        function handleSubDragEnd(e) { e.target.classList.remove('dragging'); draggedSubProjId = null; }
+        function handleSubDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+        function handleSubDrop(e, targetId) {
+            e.preventDefault();
+            reorderSubprojects(draggedSubProjId, targetId);
         }
 
         function renderSubprojects() {
@@ -1519,11 +1627,13 @@
             subs.forEach(sp => {
                 const card = document.createElement('div');
                 card.className = 'subproject-card';
+                card.dataset.dragId = sp.id;
                 card.setAttribute('draggable', 'true');
                 card.ondragstart = (e) => handleSubDragStart(e, sp.id);
                 card.ondragend = (e) => handleSubDragEnd(e);
                 card.ondragover = (e) => handleSubDragOver(e);
                 card.ondrop = (e) => handleSubDrop(e, sp.id);
+                attachTouchReorder(card, sp.id, '#subproject-grid .subproject-card', reorderSubprojects);
                 card.onclick = () => selectSubproject(sp.id);
 
                 card.innerHTML = `
@@ -1558,16 +1668,12 @@
             renderExplorer();
         }
 
-        let draggedTaskId = null;
-        function handleTaskDragStart(e, id) { draggedTaskId = id; e.dataTransfer.effectAllowed = 'move'; setTimeout(() => e.target.classList.add('dragging'), 0); }
-        function handleTaskDragEnd(e) { e.target.classList.remove('dragging'); draggedTaskId = null; }
-        function handleTaskDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
-        function handleTaskDrop(e, targetId) {
-            e.preventDefault();
-            if (!draggedTaskId || draggedTaskId === targetId) return;
+        // --- PŘESUN ÚKOLŮ ---
+        function reorderTasks(sourceId, targetId) {
+            if (!sourceId || !targetId || sourceId === targetId) return;
             let tasks = (isFirebaseActive ? firebaseTasks : localTasks).filter(t => t.subprojectId === currentSubprojectId);
             tasks.sort((a, b) => (a.order || 0) - (b.order || 0));
-            const dIdx = tasks.findIndex(t => t.id === draggedTaskId);
+            const dIdx = tasks.findIndex(t => t.id === sourceId);
             const tIdx = tasks.findIndex(t => t.id === targetId);
             if (dIdx === -1 || tIdx === -1) return;
             const [moved] = tasks.splice(dIdx, 1);
@@ -1577,6 +1683,15 @@
                 if (isFirebaseActive) db.collection('tasks').doc(t.id).update({ order: idx });
             });
             renderTasks();
+        }
+
+        let draggedTaskId = null;
+        function handleTaskDragStart(e, id) { draggedTaskId = id; e.dataTransfer.effectAllowed = 'move'; setTimeout(() => e.target.classList.add('dragging'), 0); }
+        function handleTaskDragEnd(e) { e.target.classList.remove('dragging'); draggedTaskId = null; }
+        function handleTaskDragOver(e) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+        function handleTaskDrop(e, targetId) {
+            e.preventDefault();
+            reorderTasks(draggedTaskId, targetId);
         }
 
         function renderTasks() {
@@ -1596,11 +1711,13 @@
             tasks.forEach(t => {
                 const card = document.createElement('div');
                 card.className = 'task-card';
+                card.dataset.dragId = t.id;
                 card.setAttribute('draggable', 'true');
                 card.ondragstart = (e) => handleTaskDragStart(e, t.id);
                 card.ondragend = (e) => handleTaskDragEnd(e);
                 card.ondragover = (e) => handleTaskDragOver(e);
                 card.ondrop = (e) => handleTaskDrop(e, t.id);
+                attachTouchReorder(card, t.id, '#tasks-container .task-card', reorderTasks);
 
                 const descHtml = t.description && t.description.trim() !== '' 
                     ? `<div class="task-description">${escapeHtml(t.description)}</div>` 
@@ -1679,7 +1796,7 @@
                 })
             }).then(async response => {
                 let data = {};
-                try { data = await response.json(); } catch (e) { /* odpověď nebyla JSON */ }
+                try { data = await response.json(); } catch (e) {}
 
                 if (!response.ok) {
                     const detail = data && data.message ? data.message : `HTTP ${response.status}`;
@@ -1803,7 +1920,6 @@
                 return;
             }
 
-            // 1 fotka -> původní chování (ptá se na název i na zmenšení)
             if (files.length === 1) {
                 const file = files[0];
                 try {
@@ -1843,7 +1959,6 @@
                 return;
             }
 
-            // Více fotek najednou -> bez dotazu na název i bez dotazu na zmenšení, rovnou na Full HD
             const token = getGitHubToken();
             if (!token) {
                 alert('Chybí GitHub token!');
@@ -1988,7 +2103,6 @@
                 return;
             }
 
-            // 1 soubor -> původní chování (zeptá se na název)
             if (files.length === 1) {
                 const file = files[0];
                 const userChoiceName = prompt('Název souboru:', file.name);
@@ -2048,7 +2162,6 @@
                 return;
             }
 
-            // Více souborů najednou -> bez dotazu na název, použije původní názvy
             let uploadedCount = 0;
 
             for (const file of files) {
@@ -2336,11 +2449,10 @@
         function editCurrentProjectName() { if(currentProjectId && currentProjectId !== 'ALL_DEADLINES') openProjectModal(currentProjectId); }
         function escapeHtml(text) { return (text || '').replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#039;"); }
 
-
         // --- KALENDÁŘ & OZNAČOVÁNÍ DNŮ V PRÁCI ---
         const nowInitial = new Date();
         let calYear = nowInitial.getFullYear();
-        let calMonth = nowInitial.getMonth(); // 0-11
+        let calMonth = nowInitial.getMonth();
         let workDaysSet = new Set();
         let vacationDaysSet = new Set();
 
@@ -2427,8 +2539,8 @@
             } else {
                 vacationDaysSet.delete(dateKey);
             }
-            saveVacationDaysCache();
             saveWorkDaysCache();
+            saveVacationDaysCache();
             renderCalendars();
 
             if (isFirebaseActive && db) {
@@ -2502,7 +2614,7 @@
 
         function buildMonthCells(year, month) {
             const firstOfMonth = new Date(year, month, 1);
-            const startOffset = (firstOfMonth.getDay() + 6) % 7; // Po=0 ... Ne=6
+            const startOffset = (firstOfMonth.getDay() + 6) % 7;
             const daysInMonth = new Date(year, month + 1, 0).getDate();
             const daysInPrevMonth = new Date(year, month, 0).getDate();
 
