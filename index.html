@@ -217,6 +217,13 @@
             gap: 15px;
         }
 
+        .top-nav-actions {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+
         .mobile-toggle {
             display: none;
             background: none;
@@ -348,9 +355,10 @@
             display: inline-flex;
             align-items: center;
             gap: 8px;
-            transition: background 0.2s;
+            transition: background 0.2s, opacity 0.2s;
             font-size: 0.9rem;
         }
+        .btn:disabled { opacity: 0.65; cursor: wait; }
 
         .btn-primary { background-color: var(--accent-color); color: #0f172a; }
         .btn-primary:hover { background-color: var(--accent-hover); }
@@ -756,6 +764,8 @@
             .mobile-toggle { display: block; }
             .btn-close-sidebar { display: block; }
             .top-nav { padding: 12px 15px; }
+            .project-title { font-size: 1.2rem; }
+            .top-nav-actions .btn { padding: 6px 11px; font-size: 0.82rem; }
             .content-body { padding: 12px; }
             .project-section { padding: 16px 12px; }
             .file-item { padding: 12px; gap: 8px; }
@@ -867,6 +877,11 @@
                 <span id="current-project-archived-badge" class="archived-tag" style="display: none;">
                     <i class="fa-solid fa-box-archive"></i> Archivováno
                 </span>
+            </div>
+            <div class="top-nav-actions">
+                <button type="button" class="btn btn-secondary" id="btn-refresh-app" onclick="refreshAllData(true)" title="Načíst čerstvá data ze serveru">
+                    <i class="fa-solid fa-rotate-right" id="refresh-app-icon"></i> Obnovit
+                </button>
             </div>
         </header>
 
@@ -1730,7 +1745,7 @@
             });
         }
 
-        function selectSubproject(subId) {
+        function selectSubproject(subId, preserveEditorIfFocused = false) {
             currentSubprojectId = subId;
             currentFolderId = 'root';
             document.getElementById('view-global-all-deadlines').style.display = 'none';
@@ -1741,7 +1756,12 @@
             let sub = subs.find(s => s.id === subId);
             if (sub) {
                 document.getElementById('active-subproject-breadcrumb-name').innerText = sub.name;
-                quill.root.innerHTML = sub.docContent || '';
+                if (!preserveEditorIfFocused || !quill.hasFocus()) {
+                    const nextDoc = sub.docContent || '';
+                    if (quill.root.innerHTML !== nextDoc) {
+                        quill.root.innerHTML = nextDoc;
+                    }
+                }
             }
             renderTasks();
             renderPhotos();
@@ -1842,7 +1862,12 @@
             if (!currentSubprojectId) return;
             const htmlContent = quill.root.innerHTML;
             if (isFirebaseActive) {
-                db.collection('subprojects').doc(currentSubprojectId).update({ docContent: htmlContent }).then(() => alert('Návody uloženy!'));
+                db.collection('subprojects').doc(currentSubprojectId).update({ docContent: htmlContent }).then(() => {
+                    const sub = firebaseSubprojects.find(s => s.id === currentSubprojectId);
+                    if (sub) sub.docContent = htmlContent;
+                    safeSaveCache('cache_subprojects', firebaseSubprojects);
+                    alert('Návody uloženy!');
+                });
             } else {
                 let sub = localSubprojects.find(s => s.id === currentSubprojectId);
                 if (sub) sub.docContent = htmlContent;
@@ -2332,7 +2357,7 @@
                     <div class="file-item-actions">
                         <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="previewFile('${f.content}', '${safeName}')"><i class="fa-solid fa-eye"></i> Náhled</button>
                         <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="downloadCleanFile('${f.content}', '${safeName}')"><i class="fa-solid fa-download"></i> Stáhnout</button>
-                        <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="openMoveModal('${f.id}', 'file', '${safeName}')"><i class="fa-solid fa-folder-tree"></i> Přesunout</button>
+                        <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="openMoveModal('${f.id}', 'file', '${safeName}')" title="Přesunout"><i class="fa-solid fa-folder-tree"></i> Přesunout</button>
                         <button class="btn btn-danger" style="padding: 4px 10px; font-size: 0.8rem;" onclick="deleteFile('${f.id}', '${safeName}')"><i class="fa-solid fa-trash"></i></button>
                     </div>
                 `;
@@ -2869,6 +2894,117 @@
             }
         }
 
+        function rerenderActiveView(preserveEditorIfFocused = false) {
+            renderProjects();
+            renderCalendars();
+
+            if (currentProjectId === 'ALL_DEADLINES') {
+                renderGlobalAllDeadlinesView();
+                return;
+            }
+
+            const projects = isFirebaseActive ? firebaseProjects : localProjects;
+            const project = projects.find(p => p.id === currentProjectId);
+            if (project) {
+                document.getElementById('current-project-title').innerText = project.name;
+                document.getElementById('current-project-archived-badge').style.display = project.archived ? 'inline-flex' : 'none';
+                document.getElementById('btn-toggle-archive-project').innerHTML = project.archived ? '<i class="fa-solid fa-rotate-left"></i> Obnovit' : '<i class="fa-solid fa-box-archive"></i> Archivovat';
+                document.getElementById('project-actions-bar').style.display = 'flex';
+            }
+
+            if (currentSubprojectId && currentSubprojectId !== 'LIST') {
+                const subs = isFirebaseActive ? firebaseSubprojects : localSubprojects;
+                const sub = subs.find(s => s.id === currentSubprojectId);
+                if (sub) {
+                    document.getElementById('active-subproject-breadcrumb-name').innerText = sub.name;
+                    if (!preserveEditorIfFocused || !quill.hasFocus()) {
+                        const nextDoc = sub.docContent || '';
+                        if (quill.root.innerHTML !== nextDoc) {
+                            quill.root.innerHTML = nextDoc;
+                        }
+                    }
+                }
+                renderTasks();
+                renderExplorer();
+            } else {
+                renderSubprojects();
+                renderGlobalDeadlines();
+            }
+        }
+
+        let isRefreshingAll = false;
+        async function refreshAllData(showFeedback = false) {
+            if (!isFirebaseActive || !db) {
+                rerenderActiveView(true);
+                return;
+            }
+            if (isRefreshingAll) return;
+            isRefreshingAll = true;
+
+            const btn = document.getElementById('btn-refresh-app');
+            const icon = document.getElementById('refresh-app-icon');
+            if (btn) btn.disabled = true;
+            if (icon) icon.classList.add('fa-spin');
+
+            try {
+                const [projSnap, subSnap, taskSnap, photoSnap, folderSnap, workSnap, vacSnap, fileSnap] = await Promise.all([
+                    db.collection('projects').get({ source: 'server' }),
+                    db.collection('subprojects').get({ source: 'server' }),
+                    db.collection('tasks').get({ source: 'server' }),
+                    db.collection('photos').get({ source: 'server' }),
+                    db.collection('folders').get({ source: 'server' }),
+                    db.collection('workDays').get({ source: 'server' }),
+                    db.collection('vacationDays').get({ source: 'server' }),
+                    db.collection('files').get({ source: 'server' })
+                ]);
+
+                firebaseProjects = projSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                safeSaveCache('cache_projects', firebaseProjects);
+
+                firebaseSubprojects = subSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                safeSaveCache('cache_subprojects', firebaseSubprojects);
+
+                firebaseTasks = taskSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                safeSaveCache('cache_tasks', firebaseTasks);
+
+                firebasePhotos = photoSnap.docs.map(doc => ({ id: doc.id, isPhoto: true, ...doc.data() }));
+                safeSaveCache('cache_photos', firebasePhotos);
+
+                firebaseFolders = folderSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+                safeSaveCache('cache_folders', firebaseFolders);
+
+                const nextWork = new Set();
+                workSnap.docs.forEach(doc => {
+                    const data = doc.data() || {};
+                    if (data.work !== false) nextWork.add(data.date || doc.id);
+                });
+                workDaysSet = nextWork;
+                saveWorkDaysCache();
+
+                const nextVac = new Set();
+                vacSnap.docs.forEach(doc => {
+                    const data = doc.data() || {};
+                    if (data.vacation !== false) nextVac.add(data.date || doc.id);
+                });
+                vacationDaysSet = nextVac;
+                saveVacationDaysCache();
+
+                firebaseFiles = fileSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+
+                rerenderActiveView(true);
+            } catch (err) {
+                console.warn('Chyba při vynuceném obnovení dat ze serveru:', err);
+                rerenderActiveView(true);
+                if (showFeedback) {
+                    alert('Nepodařilo se načíst čerstvá data ze serveru: ' + (err && err.message ? err.message : err));
+                }
+            } finally {
+                isRefreshingAll = false;
+                if (btn) btn.disabled = false;
+                if (icon) icon.classList.remove('fa-spin');
+            }
+        }
+
         renderCalendars();
         renderProjects();
         renderGlobalAllDeadlinesView();
@@ -2890,25 +3026,35 @@
                 firebaseSubprojects = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_subprojects', firebaseSubprojects);
                 if (currentProjectId && currentProjectId !== 'ALL_DEADLINES') renderSubprojects();
+                if (currentSubprojectId && currentSubprojectId !== 'LIST') {
+                    const sub = firebaseSubprojects.find(s => s.id === currentSubprojectId);
+                    if (sub) {
+                        document.getElementById('active-subproject-breadcrumb-name').innerText = sub.name;
+                        if (!quill.hasFocus() && quill.root.innerHTML !== (sub.docContent || '')) {
+                            quill.root.innerHTML = sub.docContent || '';
+                        }
+                    }
+                }
             });
 
             db.collection('tasks').onSnapshot(snap => {
                 firebaseTasks = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_tasks', firebaseTasks);
-                if (currentSubprojectId) renderTasks();
+                if (currentSubprojectId && currentSubprojectId !== 'LIST') renderTasks();
+                if (currentSubprojectId === 'LIST') renderGlobalDeadlines();
                 if (currentProjectId === 'ALL_DEADLINES') renderGlobalAllDeadlinesView();
             });
 
             db.collection('photos').onSnapshot(snap => {
                 firebasePhotos = snap.docs.map(doc => ({ id: doc.id, isPhoto: true, ...doc.data() }));
                 safeSaveCache('cache_photos', firebasePhotos);
-                if (currentSubprojectId) renderPhotos();
+                if (currentSubprojectId && currentSubprojectId !== 'LIST') renderPhotos();
             });
 
             db.collection('folders').onSnapshot(snap => {
                 firebaseFolders = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_folders', firebaseFolders);
-                if (currentSubprojectId) renderExplorer();
+                if (currentSubprojectId && currentSubprojectId !== 'LIST') renderExplorer();
             });
 
             db.collection('workDays').onSnapshot(snap => {
@@ -2943,10 +3089,22 @@
 
             db.collection('files').onSnapshot(snap => {
                 firebaseFiles = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
-                if (currentSubprojectId) renderExplorer();
+                if (currentSubprojectId && currentSubprojectId !== 'LIST') renderExplorer();
             }, err => {
                 console.error('Chyba při načítání souborů z Firestore:', err);
                 alert('Nepodařilo se načíst seznam souborů: ' + err.message);
+            });
+
+            refreshAllData(false);
+
+            document.addEventListener('visibilitychange', () => {
+                if (!document.hidden) {
+                    refreshAllData(false);
+                }
+            });
+
+            window.addEventListener('online', () => {
+                refreshAllData(false);
             });
         }
     </script>
