@@ -485,7 +485,9 @@
         }
         .breadcrumb-item { color: var(--accent-color); cursor: pointer; display: flex; align-items: center; gap: 6px; font-weight: 500; }
         .breadcrumb-item:hover { text-decoration: underline; }
-        .breadcrumb-active { color: var(--text-primary); font-weight: 600; }
+        .breadcrumb-active { color: var(--text-primary); font-weight: 600; cursor: default; }
+        .breadcrumb-active:hover { text-decoration: none; }
+        .breadcrumb-separator { color: var(--text-secondary); user-select: none; }
 
         .folder-grid {
             display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; margin-bottom: 20px;
@@ -2156,10 +2158,68 @@
             renderPhotos();
         }
 
+        function getActiveSubprojectName() {
+            const subs = isFirebaseActive ? firebaseSubprojects : localSubprojects;
+            const sub = subs.find(s => s.id === currentSubprojectId);
+            return sub && sub.name ? sub.name : 'Kořenová složka';
+        }
+
+        function buildCurrentFolderTrail() {
+            const folders = isFirebaseActive ? firebaseFolders : localFolders;
+            const subFolders = folders.filter(f => f.subprojectId === currentSubprojectId);
+            const trail = [];
+            const visited = new Set();
+            let cursorId = currentFolderId;
+
+            while (cursorId && cursorId !== 'root' && !visited.has(cursorId)) {
+                visited.add(cursorId);
+                const folder = subFolders.find(f => f.id === cursorId);
+                if (!folder) break;
+                trail.unshift(folder);
+                cursorId = folder.parentId || 'root';
+            }
+
+            return trail;
+        }
+
         function renderBreadcrumbs() {
             const container = document.getElementById('folder-breadcrumbs');
             if (!container) return;
-            container.innerHTML = `<span class="breadcrumb-item ${currentFolderId === 'root' ? 'breadcrumb-active' : ''}" onclick="currentFolderId='root'; renderExplorer();"><i class="fa-solid fa-house"></i> Kořenová složka</span>`;
+            container.innerHTML = '';
+
+            const rootName = getActiveSubprojectName();
+            const trail = buildCurrentFolderTrail();
+
+            const rootItem = document.createElement('span');
+            rootItem.className = `breadcrumb-item ${trail.length === 0 ? 'breadcrumb-active' : ''}`;
+            rootItem.innerHTML = `<i class="fa-solid fa-folder-open"></i> ${escapeHtml(rootName)}`;
+            if (trail.length > 0) {
+                rootItem.onclick = () => {
+                    currentFolderId = 'root';
+                    renderExplorer();
+                };
+            }
+            container.appendChild(rootItem);
+
+            trail.forEach((folder, idx) => {
+                const isLast = idx === trail.length - 1;
+
+                const sep = document.createElement('span');
+                sep.className = 'breadcrumb-separator';
+                sep.textContent = '/';
+                container.appendChild(sep);
+
+                const item = document.createElement('span');
+                item.className = `breadcrumb-item ${isLast ? 'breadcrumb-active' : ''}`;
+                item.innerHTML = `<i class="fa-solid fa-folder" style="color: var(--folder-color);"></i> ${escapeHtml(folder.name || '')}`;
+                if (!isLast) {
+                    item.onclick = () => {
+                        currentFolderId = folder.id;
+                        renderExplorer();
+                    };
+                }
+                container.appendChild(item);
+            });
         }
 
         function renderFolderGrid() {
@@ -2167,7 +2227,7 @@
             if (!grid) return;
             grid.innerHTML = '';
             const folders = isFirebaseActive ? firebaseFolders : localFolders;
-            const sub = folders.filter(f => f.subprojectId === currentSubprojectId && f.parentId === currentFolderId);
+            const sub = folders.filter(f => f.subprojectId === currentSubprojectId && (f.parentId || 'root') === currentFolderId);
             grid.style.display = sub.length ? 'grid' : 'none';
 
             sub.forEach(f => {
@@ -2187,6 +2247,9 @@
 
         function deleteFolder(id, name) {
             if (!confirm(`Smazat složku "${name}"?`)) return;
+            if (currentFolderId === id) {
+                currentFolderId = 'root';
+            }
             if (isFirebaseActive) db.collection('folders').doc(id).delete();
             else {
                 localFolders = localFolders.filter(f => f.id !== id);
@@ -2377,7 +2440,11 @@
             document.getElementById('move-item-type').value = itemType;
 
             const select = document.getElementById('move-target-folder-select');
-            select.innerHTML = '<option value="root">📁 Kořenová složka</option>';
+            select.innerHTML = '';
+            const rootOpt = document.createElement('option');
+            rootOpt.value = 'root';
+            rootOpt.text = `📁 ${getActiveSubprojectName()}`;
+            select.appendChild(rootOpt);
 
             const folders = isFirebaseActive ? firebaseFolders : localFolders;
             const subFolders = folders.filter(f => f.subprojectId === currentSubprojectId);
@@ -2400,10 +2467,14 @@
 
             if (isFirebaseActive) {
                 let collectionName = 'files';
-                if (itemType === 'folder') collectionName = 'folders';
+                let updatePayload = { folderId: targetFolderId };
+                if (itemType === 'folder') {
+                    collectionName = 'folders';
+                    updatePayload = { parentId: targetFolderId };
+                }
                 if (itemType === 'photo') collectionName = 'photos';
 
-                db.collection(collectionName).doc(itemId).update({ folderId: targetFolderId })
+                db.collection(collectionName).doc(itemId).update(updatePayload)
                     .then(() => {
                         closeModal('modal-move');
                         alert('Položka byla úspěšně přesunuta!');
@@ -2527,7 +2598,10 @@
             else { localTasks = localTasks.filter(t => t.id !== id); renderTasks(); }
         }
 
-        function openFolderModal() { document.getElementById('modal-folder').style.display = 'flex'; }
+        function openFolderModal() {
+            document.getElementById('folder-name-input').value = '';
+            document.getElementById('modal-folder').style.display = 'flex';
+        }
 
         function toggleArchiveCurrentProject() {
             let projects = isFirebaseActive ? firebaseProjects : localProjects;
@@ -3034,6 +3108,7 @@
                             quill.root.innerHTML = sub.docContent || '';
                         }
                     }
+                    renderBreadcrumbs();
                 }
             });
 
