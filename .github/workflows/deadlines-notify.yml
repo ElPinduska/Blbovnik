@@ -1,10 +1,7 @@
 name: Blbovnik - Upozornění na termíny
 
 on:
-  schedule:
-    # Každý den v 07:00 UTC = 08:00 SEČ (v létě 09:00 SELČ)
-    - cron: '0 7 * * *'
-  workflow_dispatch: # Umožní ruční spuštění tlačítkem "Run workflow" pro otestování
+  workflow_dispatch: # Spouští externí cron v 08:00 SEČ (nebo ručně tlačítkem "Run workflow")
 
 jobs:
   check-deadlines:
