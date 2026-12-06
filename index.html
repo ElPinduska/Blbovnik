@@ -1346,7 +1346,8 @@
         }
 
         function previewFile(url, fileName) {
-            const lowerName = (fileName || '').toLowerCase();
+            const cleanName = stripTimestampPrefix(fileName || 'soubor');
+            const lowerName = cleanName.toLowerCase();
             let targetUrl = url;
 
             if (lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt')) {
@@ -1356,7 +1357,14 @@
             const openedWindow = window.open(targetUrl, '_blank');
             if (!openedWindow) {
                 alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
+                return;
             }
+
+            try {
+                if (openedWindow.document) {
+                    openedWindow.document.title = cleanName;
+                }
+            } catch (e) {}
         }
 
         // --- UNIVERZÁLNÍ DOTYKOVÉ PŘESOUVÁNÍ PRO MOBIL (LONG-PRESS + DRAG) ---
@@ -2274,15 +2282,17 @@
 
             if (files.length === 1) {
                 const file = files[0];
-                const userChoiceName = prompt('Název souboru:', file.name);
+                const userChoiceName = prompt('Název souboru:', stripTimestampPrefix(file.name));
                 if (!userChoiceName) return;
+                const cleanChoiceName = stripTimestampPrefix(userChoiceName).trim();
+                if (!cleanChoiceName) return;
 
                 try {
                     const fullDataUrl = await readFileAsDataUrl(file);
                     const base64Content = String(fullDataUrl).split(',')[1];
                     if (!base64Content) throw new Error('Soubor se nepodařilo připravit k odeslání.');
 
-                    const filePath = `uploads/subproject_${targetSubprojectId}/${Date.now()}_${userChoiceName}`;
+                    const filePath = `uploads/subproject_${targetSubprojectId}/${Date.now()}_${cleanChoiceName}`;
                     const githubResponse = await fetch(`https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${filePath}`, {
                         method: 'PUT',
                         headers: {
@@ -2305,7 +2315,7 @@
                     const fileRecord = {
                         subprojectId: targetSubprojectId,
                         folderId: targetFolderId,
-                        name: userChoiceName,
+                        name: cleanChoiceName,
                         content: downloadUrl,
                         size: file.size
                     };
@@ -2335,7 +2345,7 @@
 
             for (const file of files) {
                 try {
-                    const fileName = (file.name || 'soubor').trim();
+                    const fileName = stripTimestampPrefix((file.name || 'soubor').trim());
                     const fullDataUrl = await readFileAsDataUrl(file);
                     const base64Content = String(fullDataUrl).split(',')[1];
                     if (!base64Content) throw new Error('Soubor se nepodařilo připravit k odeslání.');
@@ -2407,7 +2417,8 @@
             allFiles.forEach(f => {
                 const li = document.createElement('li');
                 li.className = 'file-item';
-                const safeName = escapeHtml(f.name || '');
+                const cleanName = stripTimestampPrefix(f.name || '');
+                const safeName = escapeHtml(cleanName);
                 const sizeStr = formatBytes(f.size);
                 const sizeTag = sizeStr ? `<span class="size-tag">${sizeStr}</span>` : '';
 
