@@ -1348,23 +1348,49 @@
         function previewFile(url, fileName) {
             const cleanName = stripTimestampPrefix(fileName || 'soubor');
             const lowerName = cleanName.toLowerCase();
-            let targetUrl = url;
+            const usesGoogleViewer = lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt');
 
-            if (lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt')) {
-                targetUrl = `https://docs.google.com/gview?url=${encodeURIComponent(url)}&embedded=true`;
-            }
+            if (usesGoogleViewer) {
+                // Otevřeme vlastní jednoduchou stránku s čistým názvem.
+                // Google Viewer zůstane uvnitř iframe, takže název karty nebude
+                // přebírat časovou značku z názvu souboru na GitHubu.
+                const targetUrl = `https://docs.google.com/gview?url=${encodeURIComponent(url)}&embedded=true`;
+                const openedWindow = window.open('', '_blank');
+                if (!openedWindow) {
+                    alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
+                    return;
+                }
 
-            const openedWindow = window.open(targetUrl, '_blank');
-            if (!openedWindow) {
-                alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
+                const safeTitle = escapeHtml(cleanName);
+                const safeViewerUrl = escapeHtml(targetUrl);
+                openedWindow.document.open();
+                openedWindow.document.write(`<!DOCTYPE html>
+<html lang="cs">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${safeTitle}</title>
+    <style>
+        * { box-sizing: border-box; }
+        html, body { width: 100%; height: 100%; margin: 0; }
+        body { display: flex; flex-direction: column; overflow: hidden; background: #0f172a; color: #f8fafc; font-family: Inter, system-ui, sans-serif; }
+        .preview-title { flex: 0 0 auto; padding: 10px 14px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; border-bottom: 1px solid #334155; }
+        iframe { display: block; flex: 1 1 auto; width: 100%; min-height: 0; border: 0; background: #fff; }
+    </style>
+</head>
+<body>
+    <div class="preview-title">${safeTitle}</div>
+    <iframe src="${safeViewerUrl}" title="${safeTitle}" allowfullscreen></iframe>
+</body>
+</html>`);
+                openedWindow.document.close();
                 return;
             }
 
-            try {
-                if (openedWindow.document) {
-                    openedWindow.document.title = cleanName;
-                }
-            } catch (e) {}
+            const openedWindow = window.open(url, '_blank');
+            if (!openedWindow) {
+                alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
+            }
         }
 
         // --- UNIVERZÁLNÍ DOTYKOVÉ PŘESOUVÁNÍ PRO MOBIL (LONG-PRESS + DRAG) ---
