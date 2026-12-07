@@ -1348,37 +1348,23 @@
         function previewFile(url, fileName) {
             const cleanName = stripTimestampPrefix(fileName || 'soubor');
             const lowerName = cleanName.toLowerCase();
-            const isOfficeOrPdf = lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt');
-            const targetUrl = isOfficeOrPdf
-                ? `https://docs.google.com/gview?url=${encodeURIComponent(url)}&embedded=true`
-                : url;
+            let targetUrl = url;
 
-            const openedWindow = window.open('', '_blank');
+            if (lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt')) {
+                targetUrl = `https://docs.google.com/gview?url=${encodeURIComponent(url)}&embedded=true`;
+            }
+
+            const openedWindow = window.open(targetUrl, '_blank');
             if (!openedWindow) {
                 alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
                 return;
             }
 
-            const safeTitle = escapeHtml(cleanName);
-            const safeUrl = String(targetUrl || '').replace(/"/g, '&quot;');
-            openedWindow.document.open();
-            openedWindow.document.write(`<!DOCTYPE html>
-<html lang="cs">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${safeTitle}</title>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        html, body { width: 100%; height: 100%; background: #0f172a; overflow: hidden; }
-        iframe { width: 100%; height: 100%; border: none; display: block; }
-    </style>
-</head>
-<body>
-    <iframe src="${safeUrl}" title="${safeTitle}"></iframe>
-</body>
-</html>`);
-            openedWindow.document.close();
+            try {
+                if (openedWindow.document) {
+                    openedWindow.document.title = cleanName;
+                }
+            } catch (e) {}
         }
 
         // --- UNIVERZÁLNÍ DOTYKOVÉ PŘESOUVÁNÍ PRO MOBIL (LONG-PRESS + DRAG) ---
