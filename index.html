@@ -1254,33 +1254,19 @@
         }
         function closeModal(id) { document.getElementById(id).style.display = 'none'; }
 
-function stripTimestampPrefix(name) {
-            return String(name || '')
-                .replace(/^\d{6,}[_-]+/, '')
-                .trim();
+        function stripTimestampPrefix(name) {
+            return String(name || '').replace(/^\d{10,}_/, '');
         }
 
-        function previewFile(url, fileName) {
-            const cleanName = stripTimestampPrefix(fileName || 'soubor') || 'soubor';
-            const lowerName = cleanName.toLowerCase();
-            const safeTitle = escapeHtml(cleanName);
-            const safeUrl = String(url || '').replace(/"/g, '&quot;');
-
-            if (lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt')) {
-                const viewerUrl = `https://docs.google.com/gview?url=${encodeURIComponent(url)}&embedded=true`;
-                const openedWindow = window.open(viewerUrl, '_blank');
-                if (!openedWindow) {
-                    alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
-                }
-                return;
-            }
-
+        function previewPhoto(url, name) {
+            const cleanName = stripTimestampPrefix(name || 'fotka');
             const previewWindow = window.open('', '_blank');
             if (!previewWindow) {
                 alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
                 return;
             }
-
+            const safeTitle = escapeHtml(cleanName);
+            const safeUrl = String(url || '').replace(/"/g, '&quot;');
             previewWindow.document.open();
             previewWindow.document.write(`<!DOCTYPE html>
 <html lang="cs">
@@ -1297,37 +1283,30 @@ function stripTimestampPrefix(name) {
             min-height: 100vh;
             display: flex;
             flex-direction: column;
+            align-items: center;
+            justify-content: center;
             padding: 16px;
             gap: 12px;
         }
-        .topbar {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 12px;
-            background: #1e293b;
-            border: 1px solid #334155;
-            padding: 10px 14px;
-            border-radius: 8px;
+        .caption {
+            font-size: 0.95rem;
             font-weight: 600;
+            color: #e2e8f0;
             word-break: break-word;
+            text-align: center;
         }
-        iframe {
-            flex: 1;
-            width: 100%;
-            min-height: 82vh;
-            border: 1px solid #334155;
+        img {
+            max-width: 100%;
+            max-height: 88vh;
+            object-fit: contain;
             border-radius: 8px;
-            background: #ffffff;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
         }
     </style>
 </head>
 <body>
-    <div class="topbar">
-        <span>${safeTitle}</span>
-        <a href="${safeUrl}" target="_blank" rel="noopener" style="color:#38bdf8;text-decoration:none;font-size:0.9rem;">Otevřít přímo</a>
-    </div>
-    <iframe src="${safeUrl}" title="${safeTitle}"></iframe>
+    <div class="caption">${safeTitle}</div>
+    <img src="${safeUrl}" alt="${safeTitle}">
 </body>
 </html>`);
             previewWindow.document.close();
