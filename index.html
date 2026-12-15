@@ -2366,9 +2366,7 @@
             }
         }
 
-        const GITHUB_REPO_DIRECT_LIMIT_BYTES = 100 * 1024 * 1024;
-        const GITHUB_RELEASE_ASSET_LIMIT_BYTES = 2 * 1024 * 1024 * 1024;
-        const LARGE_FILES_RELEASE_TAG = 'blbovnik-large-files';
+        const GITHUB_MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024;
 
         function setUploadProgressUI({ visible, modeText, fileName, percent, loadedBytes, totalBytes, targetText }) {
             const widget = document.getElementById('upload-progress-widget');
@@ -2397,7 +2395,7 @@
             if (targetEl && targetText) targetEl.textContent = targetText;
         }
 
-        function xhrRequestWithProgress({ method, url, token, headers = {}, body, fileName, modeText, targetText, displayTotalBytes, onProgress }) {
+        function xhrRequestWithProgress({ method, url, token, headers = {}, body, fileName, modeText, targetText, displayTotalBytes }) {
             return new Promise((resolve, reject) => {
                 const xhr = new XMLHttpRequest();
                 xhr.open(method, url, true);
@@ -2421,7 +2419,6 @@
                         totalBytes: total || loaded,
                         targetText
                     });
-                    if (typeof onProgress === 'function') onProgress(pct);
                 };
 
                 xhr.onload = () => {
@@ -2441,48 +2438,6 @@
             });
         }
 
-        async function getOrCreateLargeFilesRelease(token) {
-            const getUrl = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/releases/tags/${encodeURIComponent(LARGE_FILES_RELEASE_TAG)}`;
-            const existingRes = await fetch(getUrl, {
-                headers: {
-                    'Authorization': `token ${token}`,
-                    'Accept': 'application/vnd.github+json'
-                }
-            });
-
-            if (existingRes.ok) {
-                return await existingRes.json();
-            }
-
-            if (existingRes.status !== 404) {
-                const errData = await existingRes.json().catch(() => ({}));
-                throw new Error(errData.message || `Nelze ověřit GitHub Release (HTTP ${existingRes.status}).`);
-            }
-
-            const createUrl = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/releases`;
-            const createRes = await fetch(createUrl, {
-                method: 'POST',
-                headers: {
-                    'Authorization': `token ${token}`,
-                    'Accept': 'application/vnd.github+json',
-                    'Content-Type': 'application/json'
-                },
-                body: JSON.stringify({
-                    tag_name: LARGE_FILES_RELEASE_TAG,
-                    name: 'Blbovnik Large Files',
-                    body: 'Automatické úložiště pro soubory nad 100 MB nahrané z aplikace Blbovnik.',
-                    draft: false,
-                    prerelease: false
-                })
-            });
-
-            const createdData = await createRes.json().catch(() => ({}));
-            if (!createRes.ok) {
-                throw new Error(createdData.message || `Nepodařilo se vytvořit GitHub Release (HTTP ${createRes.status}).`);
-            }
-            return createdData;
-        }
-
         async function uploadSingleFileToRepo(file, cleanName, token, targetSubprojectId, targetFolderId) {
             setUploadProgressUI({
                 visible: true,
@@ -2491,7 +2446,7 @@
                 percent: 0,
                 loadedBytes: 0,
                 totalBytes: file.size || 0,
-                targetText: 'GitHub Repo (<100 MB)'
+                targetText: 'GitHub Repo (max 100 MB)'
             });
 
             const fullDataUrl = await readFileAsDataUrl(file);
@@ -2518,7 +2473,7 @@
                 body: payloadStr,
                 fileName: cleanName,
                 modeText: 'Nahrávám do repozitáře',
-                targetText: 'GitHub Repo (<100 MB)',
+                targetText: 'GitHub Repo (max 100 MB)',
                 displayTotalBytes: payloadStr.length
             });
 
@@ -2529,7 +2484,7 @@
                 percent: 100,
                 loadedBytes: file.size || 0,
                 totalBytes: file.size || 0,
-                targetText: 'GitHub Repo (<100 MB)'
+                targetText: 'GitHub Repo (max 100 MB)'
             });
 
             const downloadUrl = `https://raw.githubusercontent.com/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/${GITHUB_CONFIG.branch}/${encodedPath}`;
@@ -2538,68 +2493,7 @@
                 folderId: targetFolderId,
                 name: cleanName,
                 content: downloadUrl,
-                size: file.size,
-                storageType: 'repo'
-            };
-        }
-
-        async function uploadSingleFileToRelease(file, cleanName, token, targetSubprojectId, targetFolderId) {
-            setUploadProgressUI({
-                visible: true,
-                modeText: 'Připojuji GitHub Releases',
-                fileName: cleanName,
-                percent: 0,
-                loadedBytes: 0,
-                totalBytes: file.size || 0,
-                targetText: 'GitHub Releases (>100 MB)'
-            });
-
-            const release = await getOrCreateLargeFilesRelease(token);
-            if (!release || !release.upload_url) {
-                throw new Error('GitHub Release nevrátil upload_url.');
-            }
-
-            const uploadBaseUrl = String(release.upload_url).split('{')[0];
-            const assetName = `${targetSubprojectId}_${Date.now()}_${cleanName}`;
-            const uploadUrl = `${uploadBaseUrl}?name=${encodeURIComponent(assetName)}`;
-            const contentType = file.type && file.type.trim() ? file.type : 'application/octet-stream';
-
-            const assetData = await xhrRequestWithProgress({
-                method: 'POST',
-                url: uploadUrl,
-                token,
-                headers: {
-                    'Accept': 'application/vnd.github+json',
-                    'Content-Type': contentType
-                },
-                body: file,
-                fileName: cleanName,
-                modeText: 'Nahrávám do GitHub Releases',
-                targetText: 'GitHub Releases (>100 MB)',
-                displayTotalBytes: file.size || 0
-            });
-
-            setUploadProgressUI({
-                visible: true,
-                modeText: 'Dokončuji zápis',
-                fileName: cleanName,
-                percent: 100,
-                loadedBytes: file.size || 0,
-                totalBytes: file.size || 0,
-                targetText: 'GitHub Releases (>100 MB)'
-            });
-
-            const downloadUrl = assetData.browser_download_url ||
-                `https://github.com/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/releases/download/${encodeURIComponent(LARGE_FILES_RELEASE_TAG)}/${encodeURIComponent(assetName)}`;
-
-            return {
-                subprojectId: targetSubprojectId,
-                folderId: targetFolderId,
-                name: cleanName,
-                content: downloadUrl,
-                size: file.size,
-                storageType: 'release',
-                releaseTag: LARGE_FILES_RELEASE_TAG
+                size: file.size
             };
         }
 
@@ -2628,50 +2522,57 @@
             const targetSubprojectId = currentSubprojectId;
             const targetFolderId = currentFolderId;
 
+            if (files.length === 1) {
+                const file = files[0];
+                if (file.size > GITHUB_MAX_FILE_SIZE_BYTES) {
+                    alert(`Soubor "${file.name}" (${formatBytes(file.size)}) je příliš velký. Kopírovat lze jen soubory do 100 MB.`);
+                    return;
+                }
+
+                const userChoiceName = prompt('Název souboru:', stripTimestampPrefix(file.name));
+                if (!userChoiceName) return;
+                const cleanChoiceName = stripTimestampPrefix(userChoiceName).trim();
+                if (!cleanChoiceName) return;
+
+                const token = getGitHubToken();
+                if (!token) {
+                    alert('Chybí GitHub token!');
+                    return;
+                }
+
+                try {
+                    const fileRecord = await uploadSingleFileToRepo(file, cleanChoiceName, token, targetSubprojectId, targetFolderId);
+                    await persistUploadedFileRecord(fileRecord, targetSubprojectId, targetFolderId);
+                    alert('Soubor nahrán a zobrazen!');
+                } catch (err) {
+                    console.error('Chyba při nahrávání souboru:', err);
+                    alert('Soubor se nepodařilo nahrát: ' + err.message);
+                } finally {
+                    setTimeout(() => {
+                        setUploadProgressUI({ visible: false });
+                    }, 1200);
+                }
+                return;
+            }
+
             const token = getGitHubToken();
             if (!token) {
                 alert('Chybí GitHub token!');
                 return;
             }
 
+            let uploadedCount = 0;
+
             try {
-                if (files.length === 1) {
-                    const file = files[0];
-                    const userChoiceName = prompt('Název souboru:', stripTimestampPrefix(file.name));
-                    if (!userChoiceName) return;
-                    const cleanChoiceName = stripTimestampPrefix(userChoiceName).trim();
-                    if (!cleanChoiceName) return;
-
-                    if (file.size > GITHUB_RELEASE_ASSET_LIMIT_BYTES) {
-                        throw new Error(`Soubor (${formatBytes(file.size)}) překračuje limit GitHub Releases (2 GB na soubor).`);
-                    }
-
-                    const useRelease = file.size > GITHUB_REPO_DIRECT_LIMIT_BYTES;
-                    const fileRecord = useRelease
-                        ? await uploadSingleFileToRelease(file, cleanChoiceName, token, targetSubprojectId, targetFolderId)
-                        : await uploadSingleFileToRepo(file, cleanChoiceName, token, targetSubprojectId, targetFolderId);
-
-                    await persistUploadedFileRecord(fileRecord, targetSubprojectId, targetFolderId);
-                    alert(useRelease
-                        ? 'Velký soubor (>100 MB) byl nahrán do GitHub Releases a uložen!'
-                        : 'Soubor nahrán a zobrazen!');
-                    return;
-                }
-
-                let uploadedCount = 0;
-
                 for (const file of files) {
                     const fileName = stripTimestampPrefix((file.name || 'soubor').trim());
+                    if (file.size > GITHUB_MAX_FILE_SIZE_BYTES) {
+                        alert(`Soubor "${fileName}" (${formatBytes(file.size)}) je příliš velký a nejde nahrát. Limit je 100 MB.`);
+                        continue;
+                    }
+
                     try {
-                        if (file.size > GITHUB_RELEASE_ASSET_LIMIT_BYTES) {
-                            throw new Error(`Soubor (${formatBytes(file.size)}) překračuje limit GitHub Releases (2 GB).`);
-                        }
-
-                        const useRelease = file.size > GITHUB_REPO_DIRECT_LIMIT_BYTES;
-                        const fileRecord = useRelease
-                            ? await uploadSingleFileToRelease(file, fileName, token, targetSubprojectId, targetFolderId)
-                            : await uploadSingleFileToRepo(file, fileName, token, targetSubprojectId, targetFolderId);
-
+                        const fileRecord = await uploadSingleFileToRepo(file, fileName, token, targetSubprojectId, targetFolderId);
                         await persistUploadedFileRecord(fileRecord, targetSubprojectId, targetFolderId, `_${uploadedCount}`);
                         uploadedCount++;
                     } catch (err) {
@@ -2683,9 +2584,6 @@
                 if (uploadedCount > 0) {
                     alert(`Nahráno ${uploadedCount} z ${files.length} souborů!`);
                 }
-            } catch (err) {
-                console.error('Chyba při nahrávání souboru:', err);
-                alert('Soubor se nepodařilo nahrát: ' + err.message);
             } finally {
                 setTimeout(() => {
                     setUploadProgressUI({ visible: false });
@@ -3348,7 +3246,7 @@
         }
 
         let isRefreshingAll = false;
-        function fetchCollectionWithTimeout(colName, timeoutMs = 12000) {
+        function fetchCollectionWithTimeout(colName, timeoutMs = 60000) {
             const req = db.collection(colName).get({ source: 'server' });
             return Promise.race([
                 req,
@@ -3373,7 +3271,7 @@
                 isRefreshingAll = false;
                 if (btn) btn.disabled = false;
                 if (icon) icon.classList.remove('fa-spin');
-            }, 15000);
+            }, 60000);
 
             try {
                 const [projSnap, subSnap, taskSnap, photoSnap, folderSnap, workSnap, vacSnap, fileSnap] = await Promise.all([
