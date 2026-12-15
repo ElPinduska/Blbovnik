@@ -2310,15 +2310,57 @@
                             <span style="font-weight: 600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:110px;">${safeName}</span>
                             ${sizeTag}
                         </div>
-                        <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
-                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="downloadCleanFile('${photoUrl}', '${safeName}')"><i class="fa-solid fa-download"></i></button>
+                        <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-top: 4px;">
+                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="downloadCleanFile('${photoUrl}', '${safeName}')" title="Stáhnout"><i class="fa-solid fa-download"></i></button>
+                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="renamePhoto('${p.id}')" title="Přejmenovat"><i class="fa-solid fa-pen"></i></button>
                             <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="openMoveModal('${p.id}', 'photo', '${safeName}')" title="Přesunout"><i class="fa-solid fa-folder-tree"></i></button>
-                            <button class="btn-icon" style="color: var(--danger-color); padding: 2px 4px;" onclick="deletePhoto('${p.id}', '${safeName}')"><i class="fa-solid fa-trash"></i></button>
+                            <button class="btn-icon" style="color: var(--danger-color); padding: 2px 4px;" onclick="deletePhoto('${p.id}', '${safeName}')" title="Smazat"><i class="fa-solid fa-trash"></i></button>
                         </div>
                     </div>
                 `;
                 grid.appendChild(card);
             });
+        }
+
+        async function renamePhoto(id) {
+            const allPhotos = [...(isFirebaseActive ? firebasePhotos : []), ...localFiles].filter(f => f.isPhoto);
+            const photoObj = allPhotos.find(p => p.id === id);
+            if (!photoObj) return;
+
+            const currentCleanName = stripTimestampPrefix(photoObj.name || 'fotka');
+            const newRawName = prompt('Nový název fotky:', currentCleanName);
+            if (newRawName === null) return;
+
+            const newCleanName = stripTimestampPrefix(newRawName).trim().replace(/[\/:*?"<>|]/g, '_');
+            if (!newCleanName) {
+                alert('Název fotky nesmí být prázdný.');
+                return;
+            }
+
+            if (newCleanName === currentCleanName) return;
+
+            const localMatch = localFiles.find(f => f.id === id);
+            if (localMatch) {
+                localMatch.name = newCleanName;
+                safeSaveCache('cache_local_files', localFiles);
+            }
+
+            const firebaseMatch = firebasePhotos.find(f => f.id === id);
+            if (firebaseMatch) {
+                firebaseMatch.name = newCleanName;
+                safeSaveCache('cache_photos', firebasePhotos);
+            }
+
+            renderPhotos();
+
+            if (isFirebaseActive && db && firebaseMatch) {
+                try {
+                    await db.collection('photos').doc(id).update({ name: newCleanName });
+                } catch (err) {
+                    console.error('Chyba při přejmenování fotky:', err);
+                    alert('Nepodařilo se uložit nový název fotky: ' + (err && err.message ? err.message : err));
+                }
+            }
         }
 
         function deletePhoto(id, name) {
