@@ -685,6 +685,12 @@
             color: #bbf7d0;
             font-weight: 700;
         }
+        .mini-cal-day.overtime-day {
+            background-color: rgba(56, 189, 248, 0.28);
+            border: 1px solid var(--accent-color);
+            color: #bae6fd;
+            font-weight: 700;
+        }
         .mini-cal-hint {
             margin-top: 7px;
             font-size: 0.68rem;
@@ -772,6 +778,10 @@
             background-color: rgba(34, 197, 94, 0.24);
             border-color: var(--success-color);
         }
+        .big-cal-day.overtime-day {
+            background-color: rgba(56, 189, 248, 0.24);
+            border-color: var(--accent-color);
+        }
         .big-cal-day.long-pressing {
             transform: scale(0.96);
             box-shadow: 0 0 0 2px rgba(34, 197, 94, 0.7);
@@ -803,6 +813,17 @@
             color: #86efac;
             background: rgba(34, 197, 94, 0.25);
             border: 1px solid rgba(34, 197, 94, 0.5);
+            border-radius: 6px;
+            padding: 2px 6px;
+            align-self: flex-start;
+        }
+        .big-cal-overtime-badge {
+            font-size: 0.72rem;
+            font-weight: 700;
+            color: #7dd3fc;
+            background: rgba(56, 189, 248, 0.25);
+            border: 1px solid rgba(56, 189, 94, 0.0);
+            border-color: rgba(56, 189, 248, 0.55);
             border-radius: 6px;
             padding: 2px 6px;
             align-self: flex-start;
@@ -861,7 +882,8 @@
                 font-size: 0.78rem;
             }
             .big-cal-work-badge,
-            .big-cal-vacation-badge {
+            .big-cal-vacation-badge,
+            .big-cal-overtime-badge {
                 font-size: 0.56rem;
                 padding: 1px 3px;
                 border-radius: 4px;
@@ -919,7 +941,7 @@
             </div>
             <div class="mini-cal-grid" id="mini-cal-grid"></div>
             <div class="mini-cal-hint">
-                <span><span class="work-dot"></span>Práce <span class="work-dot" style="background-color: var(--success-color); margin-left: 6px;"></span>Dov</span>
+                <span><span class="work-dot"></span>Práce <span class="work-dot" style="background-color: var(--success-color); margin-left: 5px;"></span>Dov <span class="work-dot" style="background-color: var(--accent-color); margin-left: 5px;"></span>Přes</span>
                 <span><i class="fa-solid fa-maximize"></i> Upravit</span>
             </div>
         </div>
@@ -1229,7 +1251,7 @@
 
             <div class="big-cal-footer">
                 <div>
-                    <span class="work-dot"></span> Kliknutím přepnete <strong>Práce</strong> (červeně), dlouhým podržením <strong>Dov</strong> (zeleně).
+                    <span class="work-dot"></span> Klik: <strong>Práce</strong>, dvojklik/dvojťuk: <strong>Přesčas</strong> (světle modře), dlouhé podržení: <strong>Dov</strong> (zeleně).
                 </div>
                 <div style="display: flex; gap: 8px; flex-wrap: wrap;">
                     <button type="button" class="btn btn-secondary" id="btn-toggle-calendar-edit" onclick="toggleCalendarEditMode()"><i class="fa-solid fa-pen"></i> Změna</button>
@@ -2997,6 +3019,7 @@
         let calMonth = nowInitial.getMonth();
         let workDaysSet = new Set();
         let vacationDaysSet = new Set();
+        let overtimeDaysSet = new Set();
 
         try {
             const cachedWorkDays = JSON.parse(localStorage.getItem('cache_work_days') || '[]');
@@ -3014,6 +3037,15 @@
             }
         } catch (e) {
             console.warn('Chyba při načítání cache dnů dovolené:', e);
+        }
+
+        try {
+            const cachedOvertimeDays = JSON.parse(localStorage.getItem('cache_overtime_days') || '[]');
+            if (Array.isArray(cachedOvertimeDays)) {
+                overtimeDaysSet = new Set(cachedOvertimeDays);
+            }
+        } catch (e) {
+            console.warn('Chyba při načítání cache přesčasů:', e);
         }
 
         function formatDateKey(year, monthIndex, day) {
@@ -3035,6 +3067,10 @@
             safeSaveCache('cache_vacation_days', Array.from(vacationDaysSet));
         }
 
+        function saveOvertimeDaysCache() {
+            safeSaveCache('cache_overtime_days', Array.from(overtimeDaysSet));
+        }
+
         let calendarEditMode = false;
         let longPressTimer = null;
         let longPressTriggered = false;
@@ -3046,6 +3082,31 @@
             renderCalendars();
         }
 
+        function syncDayStateToFirestore(dateKey, state) {
+            if (!isFirebaseActive || !db || !dateKey) return;
+            const workRef = db.collection('workDays').doc(dateKey);
+            const vacRef = db.collection('vacationDays').doc(dateKey);
+            const otRef = db.collection('overtimeDays').doc(dateKey);
+
+            if (state === 'work') {
+                workRef.set({ date: dateKey, work: true }).catch(err => console.warn('Chyba zápisu pracovního dne do Firestore:', err));
+                vacRef.delete().catch(() => {});
+                otRef.delete().catch(() => {});
+            } else if (state === 'vacation') {
+                vacRef.set({ date: dateKey, vacation: true }).catch(err => console.warn('Chyba zápisu dne dovolené do Firestore:', err));
+                workRef.delete().catch(() => {});
+                otRef.delete().catch(() => {});
+            } else if (state === 'overtime') {
+                otRef.set({ date: dateKey, overtime: true }).catch(err => console.warn('Chyba zápisu přesčasu do Firestore:', err));
+                workRef.delete().catch(() => {});
+                vacRef.delete().catch(() => {});
+            } else {
+                workRef.delete().catch(() => {});
+                vacRef.delete().catch(() => {});
+                otRef.delete().catch(() => {});
+            }
+        }
+
         function toggleWorkDay(dateKey) {
             if (!calendarEditMode) return;
             if (!dateKey) return;
@@ -3053,22 +3114,16 @@
             if (willBeWorkDay) {
                 workDaysSet.add(dateKey);
                 vacationDaysSet.delete(dateKey);
+                overtimeDaysSet.delete(dateKey);
+                syncDayStateToFirestore(dateKey, 'work');
             } else {
                 workDaysSet.delete(dateKey);
+                syncDayStateToFirestore(dateKey, 'none');
             }
             saveWorkDaysCache();
             saveVacationDaysCache();
+            saveOvertimeDaysCache();
             renderCalendars();
-
-            if (isFirebaseActive && db) {
-                const docRef = db.collection('workDays').doc(dateKey);
-                if (willBeWorkDay) {
-                    docRef.set({ date: dateKey, work: true }).catch(err => console.warn('Chyba zápisu pracovního dne do Firestore:', err));
-                    db.collection('vacationDays').doc(dateKey).delete().catch(() => {});
-                } else {
-                    docRef.delete().catch(err => console.warn('Chyba mazání pracovního dne z Firestore:', err));
-                }
-            }
         }
 
         function toggleVacationDay(dateKey) {
@@ -3078,22 +3133,35 @@
             if (willBeVacationDay) {
                 vacationDaysSet.add(dateKey);
                 workDaysSet.delete(dateKey);
+                overtimeDaysSet.delete(dateKey);
+                syncDayStateToFirestore(dateKey, 'vacation');
             } else {
                 vacationDaysSet.delete(dateKey);
+                syncDayStateToFirestore(dateKey, 'none');
             }
             saveWorkDaysCache();
             saveVacationDaysCache();
+            saveOvertimeDaysCache();
             renderCalendars();
+        }
 
-            if (isFirebaseActive && db) {
-                const docRef = db.collection('vacationDays').doc(dateKey);
-                if (willBeVacationDay) {
-                    docRef.set({ date: dateKey, vacation: true }).catch(err => console.warn('Chyba zápisu dne dovolené do Firestore:', err));
-                    db.collection('workDays').doc(dateKey).delete().catch(() => {});
-                } else {
-                    docRef.delete().catch(err => console.warn('Chyba mazání dne dovolené z Firestore:', err));
-                }
+        function toggleOvertimeDay(dateKey) {
+            if (!calendarEditMode) return;
+            if (!dateKey) return;
+            const willBeOvertimeDay = !overtimeDaysSet.has(dateKey);
+            if (willBeOvertimeDay) {
+                overtimeDaysSet.add(dateKey);
+                workDaysSet.delete(dateKey);
+                vacationDaysSet.delete(dateKey);
+                syncDayStateToFirestore(dateKey, 'overtime');
+            } else {
+                overtimeDaysSet.delete(dateKey);
+                syncDayStateToFirestore(dateKey, 'none');
             }
+            saveWorkDaysCache();
+            saveVacationDaysCache();
+            saveOvertimeDaysCache();
+            renderCalendars();
         }
 
         function clearLongPress(cellEl) {
@@ -3110,13 +3178,16 @@
             const prefix = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-`;
             const workKeysToRemove = Array.from(workDaysSet).filter(k => k.startsWith(prefix));
             const vacKeysToRemove = Array.from(vacationDaysSet).filter(k => k.startsWith(prefix));
-            if (workKeysToRemove.length === 0 && vacKeysToRemove.length === 0) return;
-            if (!confirm('Opravdu odstranit označení dnů v práci a dovolené v tomto měsíci?')) return;
+            const otKeysToRemove = Array.from(overtimeDaysSet).filter(k => k.startsWith(prefix));
+            if (workKeysToRemove.length === 0 && vacKeysToRemove.length === 0 && otKeysToRemove.length === 0) return;
+            if (!confirm('Opravdu odstranit označení dnů v práci, dovolené a přesčasů v tomto měsíci?')) return;
 
             workKeysToRemove.forEach(k => workDaysSet.delete(k));
             vacKeysToRemove.forEach(k => vacationDaysSet.delete(k));
+            otKeysToRemove.forEach(k => overtimeDaysSet.delete(k));
             saveWorkDaysCache();
             saveVacationDaysCache();
+            saveOvertimeDaysCache();
             renderCalendars();
 
             if (isFirebaseActive && db) {
@@ -3125,6 +3196,9 @@
                 });
                 vacKeysToRemove.forEach(k => {
                     db.collection('vacationDays').doc(k).delete().catch(err => console.warn('Chyba mazání dovolené z Firestore:', err));
+                });
+                otKeysToRemove.forEach(k => {
+                    db.collection('overtimeDays').doc(k).delete().catch(err => console.warn('Chyba mazání přesčasu z Firestore:', err));
                 });
             }
         }
@@ -3198,17 +3272,20 @@
                     const key = formatDateKey(c.year, c.month, c.day);
                     const isWork = workDaysSet.has(key);
                     const isVacation = !isWork && vacationDaysSet.has(key);
+                    const isOvertime = !isWork && !isVacation && overtimeDaysSet.has(key);
                     const classes = ['mini-cal-day'];
                     if (c.otherMonth) classes.push('other-month');
                     if (isTodayKey(key)) classes.push('today');
                     if (isWork) classes.push('work-day');
                     if (isVacation) classes.push('vacation-day');
+                    if (isOvertime) classes.push('overtime-day');
 
                     const div = document.createElement('div');
                     div.className = classes.join(' ');
                     div.textContent = c.day;
                     if (isWork) div.title = `${key} – V práci`;
                     else if (isVacation) div.title = `${key} – Dovolená`;
+                    else if (isOvertime) div.title = `${key} – Přesčas`;
                     miniGrid.appendChild(div);
                 });
             }
@@ -3232,15 +3309,20 @@
                     const key = formatDateKey(c.year, c.month, c.day);
                     const isWork = workDaysSet.has(key);
                     const isVacation = !isWork && vacationDaysSet.has(key);
+                    const isOvertime = !isWork && !isVacation && overtimeDaysSet.has(key);
                     const classes = ['big-cal-day'];
                     if (c.otherMonth) classes.push('other-month');
                     if (isTodayKey(key)) classes.push('today');
                     if (isWork) classes.push('work-day');
                     if (isVacation) classes.push('vacation-day');
+                    if (isOvertime) classes.push('overtime-day');
                     if (calendarEditMode) classes.push('edit-mode');
 
                     const cell = document.createElement('div');
                     cell.className = classes.join(' ');
+
+                    let singleTapTimer = null;
+                    let lastTapTime = 0;
 
                     const startPress = (clientX, clientY) => {
                         if (!calendarEditMode) return;
@@ -3251,6 +3333,10 @@
                         longPressTimer = setTimeout(() => {
                             longPressTriggered = true;
                             cell.classList.remove('long-pressing');
+                            if (singleTapTimer) {
+                                clearTimeout(singleTapTimer);
+                                singleTapTimer = null;
+                            }
                             toggleVacationDay(key);
                         }, 500);
                     };
@@ -3267,7 +3353,22 @@
                         const wasLongPress = longPressTriggered;
                         clearLongPress(cell);
                         if (!wasLongPress) {
-                            toggleWorkDay(key);
+                            const nowTs = Date.now();
+                            if (nowTs - lastTapTime <= 320) {
+                                lastTapTime = 0;
+                                if (singleTapTimer) {
+                                    clearTimeout(singleTapTimer);
+                                    singleTapTimer = null;
+                                }
+                                toggleOvertimeDay(key);
+                            } else {
+                                lastTapTime = nowTs;
+                                singleTapTimer = setTimeout(() => {
+                                    singleTapTimer = null;
+                                    lastTapTime = 0;
+                                    toggleWorkDay(key);
+                                }, 260);
+                            }
                         }
                     };
 
@@ -3318,7 +3419,9 @@
 
                     const badgeHtml = isWork
                         ? '<span class="big-cal-work-badge">Práce</span>'
-                        : (isVacation ? '<span class="big-cal-vacation-badge">Dov</span>' : '');
+                        : (isVacation
+                            ? '<span class="big-cal-vacation-badge">Dov</span>'
+                            : (isOvertime ? '<span class="big-cal-overtime-badge">Přesčas</span>' : ''));
 
                     cell.innerHTML = `
                         <span class="big-cal-day-num">${c.day}</span>
@@ -3396,7 +3499,7 @@
             }, 60000);
 
             try {
-                const [projSnap, subSnap, taskSnap, photoSnap, folderSnap, workSnap, vacSnap, fileSnap] = await Promise.all([
+                const [projSnap, subSnap, taskSnap, photoSnap, folderSnap, workSnap, vacSnap, otSnap, fileSnap] = await Promise.all([
                     fetchCollectionWithTimeout('projects'),
                     fetchCollectionWithTimeout('subprojects'),
                     fetchCollectionWithTimeout('tasks'),
@@ -3404,6 +3507,7 @@
                     fetchCollectionWithTimeout('folders'),
                     fetchCollectionWithTimeout('workDays'),
                     fetchCollectionWithTimeout('vacationDays'),
+                    fetchCollectionWithTimeout('overtimeDays'),
                     fetchCollectionWithTimeout('files')
                 ]);
 
@@ -3437,6 +3541,14 @@
                 });
                 vacationDaysSet = nextVac;
                 saveVacationDaysCache();
+
+                const nextOt = new Set();
+                otSnap.docs.forEach(doc => {
+                    const data = doc.data() || {};
+                    if (data.overtime !== false) nextOt.add(data.date || doc.id);
+                });
+                overtimeDaysSet = nextOt;
+                saveOvertimeDaysCache();
 
                 firebaseFiles = fileSnap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
 
@@ -3536,6 +3648,21 @@
                 renderCalendars();
             }, err => {
                 console.warn('Chyba při načítání dnů dovolené z Firestore:', err);
+            });
+
+            db.collection('overtimeDays').onSnapshot(snap => {
+                const nextSet = new Set();
+                snap.docs.forEach(doc => {
+                    const data = doc.data() || {};
+                    if (data.overtime !== false) {
+                        nextSet.add(data.date || doc.id);
+                    }
+                });
+                overtimeDaysSet = nextSet;
+                saveOvertimeDaysCache();
+                renderCalendars();
+            }, err => {
+                console.warn('Chyba při načítání přesčasů z Firestore:', err);
             });
 
             db.collection('files').onSnapshot(snap => {
