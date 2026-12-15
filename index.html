@@ -1300,6 +1300,14 @@
         if (firebaseConfig.apiKey !== "VASE_API_KEY") {
             firebase.initializeApp(firebaseConfig);
             db = firebase.firestore();
+
+            // Kompatibilita Firestore se sítěmi/prohlížeči,
+            // kde standardní WebChannel Listen spojení vrací chybu 404.
+            // Nastavení musí být provedeno před prvním dotazem do Firestore.
+            db.settings({
+                experimentalForceLongPolling: true
+            });
+
             isFirebaseActive = true;
         }
 
