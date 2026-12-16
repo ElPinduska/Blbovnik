@@ -1453,7 +1453,7 @@
         function previewFile(url, fileName) {
             const cleanName = stripTimestampPrefix(fileName || 'soubor');
             const lowerName = cleanName.toLowerCase();
-            const usesGoogleViewer = lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt');
+            const usesGoogleViewer = lowerName.endsWith('.pdf') || lowerName.endsWith('.pptx') || lowerName.endsWith('.ppt') || lowerName.endsWith('.doc') || lowerName.endsWith('.docx');
 
             if (usesGoogleViewer) {
                 // Otevřeme vlastní jednoduchou stránku s čistým názvem.
