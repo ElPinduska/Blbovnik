@@ -10,12 +10,14 @@ jobs:
       - name: Check high-priority Firestore tasks due up to 3 days ahead (including overdue) and notify via ntfy
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
           FIREBASE_PROJECT_ID: blbovnik
           DAYS_BEFORE: "3"
           REQUIRED_PRIORITY: "p1"
         run: |
           node -e '
           const topic = process.env.NTFY_TOPIC;
+          const apiKey = (process.env.FIREBASE_API_KEY || "").trim();
           const projectId = process.env.FIREBASE_PROJECT_ID;
           const daysBefore = Number(process.env.DAYS_BEFORE || 3);
           const requiredPriority = (process.env.REQUIRED_PRIORITY || "p1").trim();
@@ -23,6 +25,29 @@ jobs:
           if (!topic) {
             console.error("Chybí secret NTFY_TOPIC.");
             process.exit(1);
+          }
+
+          function sleep(ms) {
+            return new Promise(resolve => setTimeout(resolve, ms));
+          }
+
+          async function fetchWithRetry(url, label, maxAttempts = 5) {
+            for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+              const res = await fetch(url);
+              if (res.ok) {
+                return await res.json();
+              }
+              if ((res.status === 429 || res.status >= 500) && attempt < maxAttempts) {
+                const retryAfterHeader = Number(res.headers.get("retry-after"));
+                const delayMs = Number.isFinite(retryAfterHeader) && retryAfterHeader > 0
+                  ? retryAfterHeader * 1000
+                  : attempt * 2500;
+                console.warn(`${label}: HTTP ${res.status}, zkouším znovu za ${Math.round(delayMs / 1000)} s (pokus ${attempt}/${maxAttempts})...`);
+                await sleep(delayMs);
+                continue;
+              }
+              throw new Error(`Nepodařilo se načíst ${label} z Firestore (HTTP ${res.status}).`);
+            }
           }
 
           function getTodayPartsInPrague() {
@@ -65,21 +90,12 @@ jobs:
             const cutoffUtc = new Date(todayUtc.getTime() + daysBefore * 86400000);
             const cutoffDateStr = formatDateYYYYMMDD(cutoffUtc);
 
+            const keyQuery = apiKey ? `&key=${encodeURIComponent(apiKey)}` : "";
             const baseUrl = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
 
-            const [tasksRes, subsRes, projsRes] = await Promise.all([
-              fetch(`${baseUrl}/tasks?pageSize=500`),
-              fetch(`${baseUrl}/subprojects?pageSize=500`),
-              fetch(`${baseUrl}/projects?pageSize=500`)
-            ]);
-
-            if (!tasksRes.ok) {
-              throw new Error(`Nepodařilo se načíst úkoly z Firestore (HTTP ${tasksRes.status}).`);
-            }
-
-            const tasksData = await tasksRes.json();
-            const subsData = subsRes.ok ? await subsRes.json() : { documents: [] };
-            const projsData = projsRes.ok ? await projsRes.json() : { documents: [] };
+            const tasksData = await fetchWithRetry(`${baseUrl}/tasks?pageSize=500${keyQuery}`, "úkoly");
+            const subsData = await fetchWithRetry(`${baseUrl}/subprojects?pageSize=500${keyQuery}`, "podprojekty").catch(() => ({ documents: [] }));
+            const projsData = await fetchWithRetry(`${baseUrl}/projects?pageSize=500${keyQuery}`, "projekty").catch(() => ({ documents: [] }));
 
             const subMap = new Map();
             for (const doc of (subsData.documents || [])) {
