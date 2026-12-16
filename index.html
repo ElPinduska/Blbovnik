@@ -1468,8 +1468,6 @@
 
                 const safeTitle = escapeHtml(cleanName);
                 const safeViewerUrl = escapeHtml(targetUrl);
-                const viewerFullUrl = `https://docs.google.com/viewer?url=${encodeURIComponent(url)}`;
-                const safeFullViewerUrl = escapeHtml(viewerFullUrl);
                 openedWindow.document.open();
                 openedWindow.document.write(`<!DOCTYPE html>
 <html lang="cs">
@@ -1481,18 +1479,12 @@
         * { box-sizing: border-box; }
         html, body { width: 100%; height: 100%; margin: 0; }
         body { display: flex; flex-direction: column; overflow: hidden; background: #0f172a; color: #f8fafc; font-family: Inter, system-ui, sans-serif; }
-        .preview-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 14px; border-bottom: 1px solid #334155; background: #1e293b; }
-        .preview-title { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
-        .preview-ext-link { flex: 0 0 auto; color: #38bdf8; text-decoration: none; font-size: 13px; font-weight: 600; padding: 5px 10px; border: 1px solid #38bdf8; border-radius: 6px; white-space: nowrap; }
-        .preview-ext-link:hover { background: rgba(56, 189, 248, 0.15); }
+        .preview-title { flex: 0 0 auto; padding: 10px 14px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; border-bottom: 1px solid #334155; }
         iframe { display: block; flex: 1 1 auto; width: 100%; min-height: 0; border: 0; background: #fff; }
     </style>
 </head>
 <body>
-    <div class="preview-bar">
-        <div class="preview-title">${safeTitle}</div>
-        <a class="preview-ext-link" href="${safeFullViewerUrl}" target="_blank" rel="noopener noreferrer">Otevřít prohlížeč s hledáním</a>
-    </div>
+    <div class="preview-title">${safeTitle}</div>
     <iframe src="${safeViewerUrl}" title="${safeTitle}" allowfullscreen></iframe>
 </body>
 </html>`);
