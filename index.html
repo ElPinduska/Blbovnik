@@ -2604,8 +2604,19 @@
                 targetText: 'GitHub Repo (max 100 MB)'
             });
 
-            const fullDataUrl = await readFileAsDataUrl(file);
-            const base64Content = String(fullDataUrl).split(',')[1];
+            // Použijeme společnou Blob -> Base64 funkci, která je součástí
+            // optimalizované verze. Tím zůstane funkční i nahrávání v Kódy & Soubory.
+            const base64Content = await readBlobAsBase64(file, (loaded, total) => {
+                setUploadProgressUI({
+                    visible: true,
+                    modeText: 'Připravuji soubor',
+                    fileName: cleanName,
+                    percent: (loaded / total) * 100,
+                    loadedBytes: loaded,
+                    totalBytes: total,
+                    targetText: 'Příprava odeslání'
+                });
+            }, cleanName);
             if (!base64Content) throw new Error('Soubor se nepodařilo připravit k odeslání.');
 
             const filePath = `uploads/subproject_${targetSubprojectId}/${Date.now()}_${cleanName}`;
