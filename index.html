@@ -2034,6 +2034,8 @@
                 content: base64Content,
                 branch: GITHUB_CONFIG.branch
             });
+            // Po sestavení požadavku už původní Base64 proměnnou nepotřebujeme.
+            base64Content = null;
 
             setUploadProgressUI({
                 visible: true,
@@ -2105,10 +2107,22 @@
             }
         }
 
-        function readFileAsDataUrl(file, onProgress) {
+        // Převede Blob/File na Base64 až ve chvíli, kdy je potřeba odeslání.
+        // Na rozdíl od původního postupu se nejprve nevytváří velký Data URL řetězec
+        // celé fotografie a následně další kopie při zmenšování.
+        function readBlobAsBase64(blob, onProgress, fileName = 'fotografie') {
             return new Promise((resolve, reject) => {
                 const reader = new FileReader();
-                reader.onload = () => resolve(reader.result);
+                reader.onload = () => {
+                    try {
+                        const dataUrl = String(reader.result || '');
+                        const comma = dataUrl.indexOf(',');
+                        if (comma < 0) throw new Error('Fotografii se nepodařilo převést pro odeslání.');
+                        resolve(dataUrl.slice(comma + 1));
+                    } catch (err) {
+                        reject(err);
+                    }
+                };
                 reader.onprogress = (evt) => {
                     if (typeof onProgress === 'function' && evt.lengthComputable && evt.total > 0) {
                         onProgress(evt.loaded, evt.total);
@@ -2116,68 +2130,70 @@
                 };
                 reader.onerror = () => {
                     const detail = reader.error && reader.error.message ? reader.error.message : 'neznámá chyba';
-                    reject(new Error(`Prohlížeč nedokázal přečíst soubor "${file.name}": ${detail}`));
+                    reject(new Error(`Prohlížeč nedokázal přečíst soubor "${fileName}": ${detail}`));
                 };
-                reader.onabort = () => reject(new Error(`Čtení souboru "${file.name}" bylo přerušeno.`));
+                reader.onabort = () => reject(new Error(`Čtení souboru "${fileName}" bylo přerušeno.`));
                 try {
-                    reader.readAsDataURL(file);
+                    reader.readAsDataURL(blob);
                 } catch (err) {
-                    reject(new Error(`Nelze otevřít soubor "${file.name}": ${err.message}`));
+                    reject(new Error(`Nelze otevřít soubor "${fileName}": ${err.message}`));
                 }
             });
         }
 
-        function resizeImageDataUrlToFullHd(originalDataUrl) {
-            return new Promise((resolve, reject) => {
-                if (typeof originalDataUrl !== 'string' || !originalDataUrl.includes(',')) {
-                    reject(new Error('Prohlížeč nepředal obsah fotografie.'));
-                    return;
+        // Zmenší fotografii přes Blob místo toDataURL(). Tím se vyhneme další
+        // obrovské Base64 kopii v paměti telefonu.
+        async function resizeImageBlobToFullHd(file) {
+            let bitmap = null;
+            let objectUrl = null;
+            let canvas = null;
+            try {
+                let source;
+                if (typeof createImageBitmap === 'function') {
+                    bitmap = await createImageBitmap(file);
+                    source = bitmap;
+                } else {
+                    objectUrl = URL.createObjectURL(file);
+                    source = await new Promise((resolve, reject) => {
+                        const img = new Image();
+                        img.onload = () => resolve(img);
+                        img.onerror = () => reject(new Error('Prohlížeč nedokázal otevřít tento formát fotografie.'));
+                        img.src = objectUrl;
+                    });
                 }
-                const img = new Image();
-                img.onload = function() {
-                    try {
-                        const canvas = document.createElement('canvas');
-                        const ctx = canvas.getContext('2d');
-                        if (!ctx) {
-                            reject(new Error('Prohlížeč nedokázal připravit zmenšení fotografie.'));
-                            return;
-                        }
 
-                        let width = img.naturalWidth || img.width;
-                        let height = img.naturalHeight || img.height;
-                        if (!width || !height) {
-                            reject(new Error('Fotografie má neplatné rozměry.'));
-                            return;
-                        }
+                const sourceWidth = source.width || source.naturalWidth;
+                const sourceHeight = source.height || source.naturalHeight;
+                if (!sourceWidth || !sourceHeight) throw new Error('Fotografie má neplatné rozměry.');
 
-                        const MAX_WIDTH = 1920;
-                        const MAX_HEIGHT = 1080;
-                        const scale = Math.min(1, MAX_WIDTH / width, MAX_HEIGHT / height);
-                        width = Math.max(1, Math.round(width * scale));
-                        height = Math.max(1, Math.round(height * scale));
+                const MAX_WIDTH = 1920;
+                const MAX_HEIGHT = 1080;
+                const scale = Math.min(1, MAX_WIDTH / sourceWidth, MAX_HEIGHT / sourceHeight);
+                const width = Math.max(1, Math.round(sourceWidth * scale));
+                const height = Math.max(1, Math.round(sourceHeight * scale));
 
-                        canvas.width = width;
-                        canvas.height = height;
-                        ctx.drawImage(img, 0, 0, width, height);
+                canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) throw new Error('Prohlížeč nedokázal připravit zmenšení fotografie.');
+                ctx.drawImage(source, 0, 0, width, height);
 
-                        const resizedDataUrl = canvas.toDataURL('image/jpeg', 0.85);
-                        const base64Content = resizedDataUrl.split(',')[1];
-                        if (!base64Content) {
-                            reject(new Error('Zmenšenou fotografii se nepodařilo vytvořit.'));
-                            return;
-                        }
-
-                        const estimatedBytes = Math.round((base64Content.length * 3) / 4);
-                        resolve({ base64Content, estimatedBytes });
-                    } catch (err) {
-                        reject(err);
-                    }
-                };
-                img.onerror = function() {
-                    reject(new Error('Prohlížeč nedokázal otevřít tento formát fotografie.'));
-                };
-                img.src = originalDataUrl;
-            });
+                const resizedBlob = await new Promise((resolve, reject) => {
+                    canvas.toBlob(blob => {
+                        if (blob) resolve(blob);
+                        else reject(new Error('Zmenšenou fotografii se nepodařilo vytvořit.'));
+                    }, 'image/jpeg', 0.85);
+                });
+                return resizedBlob;
+            } finally {
+                if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+                if (canvas) {
+                    canvas.width = 0;
+                    canvas.height = 0;
+                }
+                if (objectUrl) URL.revokeObjectURL(objectUrl);
+            }
         }
 
         async function uploadPhoto(event) {
@@ -2204,49 +2220,22 @@
 
             try {
                 for (const file of files) {
+                    let uploadBlob = file;
+                    let base64Content = null;
                     try {
-                        setUploadProgressUI({
-                            visible: true,
-                            modeText: 'Načítám fotografii',
-                            fileName: file.name || 'fotka',
-                            percent: 0,
-                            loadedBytes: 0,
-                            totalBytes: file.size || 0,
-                            targetText: 'Příprava fotografie'
-                        });
-
-                        const originalDataUrl = await readFileAsDataUrl(file, (loaded, total) => {
-                            setUploadProgressUI({
-                                visible: true,
-                                modeText: 'Načítám fotografii',
-                                fileName: file.name || 'fotka',
-                                percent: (loaded / total) * 100,
-                                loadedBytes: loaded,
-                                totalBytes: total,
-                                targetText: 'Příprava fotografie'
-                            });
-                        });
-                        if (typeof originalDataUrl !== 'string' || !originalDataUrl.includes(',')) {
-                            throw new Error('Prohlížeč nepředal obsah fotografie.');
-                        }
-
                         let userChoiceName = stripTimestampPrefix(file.name || 'fotka');
                         let resizeChoice = true;
 
-                        // U jedné fotografie zachováme dosavadní možnost zadat název
-                        // a rozhodnout, zda ji zmenšit. Hromadný výběr se zpracuje automaticky.
+                        // U jedné fotografie zachováváme možnost upravit název
+                        // a zvolit zmenšení. Více fotografií se automaticky zmenšuje.
                         if (files.length === 1) {
                             const enteredName = prompt('Název fotky:', userChoiceName);
                             if (!enteredName || !enteredName.trim()) return;
                             userChoiceName = enteredName.trim();
-
                             resizeChoice = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?\n\nOK = Zmenšit na Full HD\nZrušit = Nahrát v plné (původní) velikosti bez úprav");
                         }
 
-                        let base64Content;
-                        let exactBytes;
                         let uploadName = userChoiceName;
-
                         if (resizeChoice) {
                             setUploadProgressUI({
                                 visible: true,
@@ -2257,21 +2246,36 @@
                                 totalBytes: file.size || 0,
                                 targetText: 'Příprava fotografie'
                             });
-
-                            const resized = await resizeImageDataUrlToFullHd(originalDataUrl);
-                            base64Content = resized.base64Content;
-                            exactBytes = resized.estimatedBytes;
-
+                            uploadBlob = await resizeImageBlobToFullHd(file);
                             if (!/\.jpe?g$/i.test(uploadName)) {
                                 uploadName = uploadName.replace(/\.[^.]+$/, '') + '.jpg';
                             }
-                        } else {
-                            base64Content = originalDataUrl.split(',')[1];
-                            exactBytes = file.size;
-                            if (!base64Content) throw new Error('Fotografie je prázdná nebo ji nelze přečíst.');
                         }
 
-                        await sendPhotoToGitHub(
+                        setUploadProgressUI({
+                            visible: true,
+                            modeText: 'Připravuji fotografii',
+                            fileName: uploadName,
+                            percent: 0,
+                            loadedBytes: 0,
+                            totalBytes: uploadBlob.size || 0,
+                            targetText: 'Příprava odeslání'
+                        });
+
+                        base64Content = await readBlobAsBase64(uploadBlob, (loaded, total) => {
+                            setUploadProgressUI({
+                                visible: true,
+                                modeText: 'Připravuji fotografii',
+                                fileName: uploadName,
+                                percent: (loaded / total) * 100,
+                                loadedBytes: loaded,
+                                totalBytes: total,
+                                targetText: 'Příprava odeslání'
+                            });
+                        }, file.name || 'fotografie');
+
+                        const exactBytes = uploadBlob.size || file.size || 0;
+                        const uploadPromise = sendPhotoToGitHub(
                             base64Content,
                             uploadName,
                             exactBytes,
@@ -2280,11 +2284,18 @@
                             folderId,
                             true
                         );
+                        // Uvolníme odkaz na Base64 i během samotného síťového přenosu.
+                        base64Content = null;
+                        await uploadPromise;
                         uploadedCount++;
                     } catch (err) {
                         failedCount++;
                         console.error('Chyba při zpracování/nahrávání fotky:', file.name, err);
                         alert(`Fotku "${file.name}" se nepodařilo nahrát:\n\n${err && err.message ? err.message : err}`);
+                    } finally {
+                        // Uvolníme velké dočasné řetězce před zpracováním další fotky.
+                        base64Content = null;
+                        uploadBlob = null;
                     }
                 }
 
