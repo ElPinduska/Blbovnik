@@ -2141,29 +2141,114 @@
             });
         }
 
+        async function loadImageViaElement(blob) {
+            const objectUrl = URL.createObjectURL(blob);
+            try {
+                const img = await new Promise((resolve, reject) => {
+                    const el = new Image();
+                    el.decoding = 'async';
+                    el.onload = () => resolve(el);
+                    el.onerror = () => reject(new Error('The source image could not be decoded.'));
+                    el.src = objectUrl;
+                });
+                if (typeof img.decode === 'function') {
+                    try {
+                        await img.decode();
+                    } catch (_) {
+                        // Některé prohlížeče hlásí chybu decode() i když už je obrázek načtený
+                    }
+                }
+                return img;
+            } finally {
+                URL.revokeObjectURL(objectUrl);
+            }
+        }
+
+        async function decodeImageForResize(file) {
+            let bitmap = null;
+            let lastError = null;
+
+            if (typeof createImageBitmap === 'function') {
+                const bitmapOptions = [
+                    { imageOrientation: 'from-image' },
+                    undefined
+                ];
+                for (const opts of bitmapOptions) {
+                    try {
+                        bitmap = opts ? await createImageBitmap(file, opts) : await createImageBitmap(file);
+                        if (bitmap && bitmap.width && bitmap.height) {
+                            return {
+                                source: bitmap,
+                                cleanup: () => {
+                                    if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+                                }
+                            };
+                        }
+                    } catch (err) {
+                        lastError = err;
+                        if (bitmap && typeof bitmap.close === 'function') {
+                            try { bitmap.close(); } catch (_) {}
+                            bitmap = null;
+                        }
+                    }
+                }
+            }
+
+            // Na mobilních prohlížečích (zejména Android Chrome) občas selže createImageBitmap
+            // u konkrétního souboru nebo po modálních dialozích, zatímco <img> dekodér projde.
+            try {
+                const img = await loadImageViaElement(file);
+                if (img && (img.naturalWidth || img.width) && (img.naturalHeight || img.height)) {
+                    return { source: img, cleanup: null };
+                }
+            } catch (err) {
+                lastError = err;
+            }
+
+            // Poslední pokus: čerstvá kopie bajtů přes ArrayBuffer -> Blob (řeší občasné
+            // zneplatněné/uzamčené handle u souborů z galerie na mobilu).
+            if (typeof file.arrayBuffer === 'function') {
+                try {
+                    const buf = await file.arrayBuffer();
+                    const freshBlob = new Blob([buf], { type: file.type || 'image/jpeg' });
+                    if (typeof createImageBitmap === 'function') {
+                        try {
+                            bitmap = await createImageBitmap(freshBlob);
+                            if (bitmap && bitmap.width && bitmap.height) {
+                                return {
+                                    source: bitmap,
+                                    cleanup: () => {
+                                        if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+                                    }
+                                };
+                            }
+                        } catch (err) {
+                            lastError = err;
+                        }
+                    }
+                    const img = await loadImageViaElement(freshBlob);
+                    if (img && (img.naturalWidth || img.width) && (img.naturalHeight || img.height)) {
+                        return { source: img, cleanup: null };
+                    }
+                } catch (err) {
+                    lastError = err;
+                }
+            }
+
+            throw lastError || new Error('The source image could not be decoded.');
+        }
+
         // Zmenší fotografii přes Blob místo toDataURL(). Tím se vyhneme další
         // obrovské Base64 kopii v paměti telefonu.
         async function resizeImageBlobToFullHd(file) {
-            let bitmap = null;
-            let objectUrl = null;
+            let decoded = null;
             let canvas = null;
             try {
-                let source;
-                if (typeof createImageBitmap === 'function') {
-                    bitmap = await createImageBitmap(file);
-                    source = bitmap;
-                } else {
-                    objectUrl = URL.createObjectURL(file);
-                    source = await new Promise((resolve, reject) => {
-                        const img = new Image();
-                        img.onload = () => resolve(img);
-                        img.onerror = () => reject(new Error('Prohlížeč nedokázal otevřít tento formát fotografie.'));
-                        img.src = objectUrl;
-                    });
-                }
+                decoded = await decodeImageForResize(file);
+                const source = decoded.source;
 
-                const sourceWidth = source.width || source.naturalWidth;
-                const sourceHeight = source.height || source.naturalHeight;
+                const sourceWidth = source.naturalWidth || source.width;
+                const sourceHeight = source.naturalHeight || source.height;
                 if (!sourceWidth || !sourceHeight) throw new Error('Fotografie má neplatné rozměry.');
 
                 const MAX_WIDTH = 1920;
@@ -2187,12 +2272,13 @@
                 });
                 return resizedBlob;
             } finally {
-                if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+                if (decoded && typeof decoded.cleanup === 'function') {
+                    try { decoded.cleanup(); } catch (_) {}
+                }
                 if (canvas) {
                     canvas.width = 0;
                     canvas.height = 0;
                 }
-                if (objectUrl) URL.revokeObjectURL(objectUrl);
             }
         }
 
@@ -2246,9 +2332,14 @@
                                 totalBytes: file.size || 0,
                                 targetText: 'Příprava fotografie'
                             });
-                            uploadBlob = await resizeImageBlobToFullHd(file);
-                            if (!/\.jpe?g$/i.test(uploadName)) {
-                                uploadName = uploadName.replace(/\.[^.]+$/, '') + '.jpg';
+                            try {
+                                uploadBlob = await resizeImageBlobToFullHd(file);
+                                if (!/\.jpe?g$/i.test(uploadName)) {
+                                    uploadName = uploadName.replace(/\.[^.]+$/, '') + '.jpg';
+                                }
+                            } catch (resizeErr) {
+                                console.warn('Zmenšení fotografie selhalo, zkouším nahrát originál:', file.name, resizeErr);
+                                uploadBlob = file;
                             }
                         }
 
