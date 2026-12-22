@@ -2285,18 +2285,19 @@
         async function uploadPhoto(event) {
             const input = event.target;
             const files = Array.from(input.files || []);
-            input.value = '';
             if (!files.length) return;
 
             const subprojectId = currentSubprojectId;
             const folderId = currentFolderId;
             if (!subprojectId) {
+                input.value = '';
                 alert('Nejdříve otevřete podprojekt.');
                 return;
             }
 
             const token = getGitHubToken();
             if (!token) {
+                input.value = '';
                 alert('Chybí GitHub token!');
                 return;
             }
@@ -2305,42 +2306,91 @@
             let failedCount = 0;
 
             try {
+                // 1) Nejdříve zpracujeme/zmenšíme všechny vybrané soubory HNED po výběru,
+                // ještě PŘED jakýmkoliv prompt()/confirm() a PŘED resetem input.value.
+                // Na Android Chrome to zásadně omezí chybu "The requested file could not be read".
+                const preparedItems = [];
                 for (const file of files) {
-                    let uploadBlob = file;
-                    let base64Content = null;
+                    const originalName = stripTimestampPrefix(file.name || 'fotka');
+                    let snapshotBlob = null;
                     try {
-                        let userChoiceName = stripTimestampPrefix(file.name || 'fotka');
-                        let resizeChoice = true;
+                        // Pokusíme se rovnou vytvořit malý Full HD Blob nebo alespoň snapshot bajtů
+                        setUploadProgressUI({
+                            visible: true,
+                            modeText: 'Připravuji fotografii',
+                            fileName: originalName,
+                            percent: 0,
+                            loadedBytes: 0,
+                            totalBytes: file.size || 0,
+                            targetText: 'Načítání z galerie'
+                        });
 
-                        // U jedné fotografie zachováváme možnost upravit název
-                        // a zvolit zmenšení. Více fotografií se automaticky zmenšuje.
-                        if (files.length === 1) {
-                            const enteredName = prompt('Název fotky:', userChoiceName);
-                            if (!enteredName || !enteredName.trim()) return;
-                            userChoiceName = enteredName.trim();
-                            resizeChoice = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?\n\nOK = Zmenšit na Full HD\nZrušit = Nahrát v plné (původní) velikosti bez úprav");
+                        let resizedBlob = null;
+                        try {
+                            resizedBlob = await resizeImageBlobToFullHd(file);
+                        } catch (resizeErr) {
+                            console.warn('Zmenšení fotografie před dialogem selhalo, zkouším číst originál:', originalName, resizeErr);
                         }
 
-                        let uploadName = userChoiceName;
-                        if (resizeChoice) {
-                            setUploadProgressUI({
-                                visible: true,
-                                modeText: 'Upravuji fotografii',
-                                fileName: userChoiceName,
-                                percent: 0,
-                                loadedBytes: 0,
-                                totalBytes: file.size || 0,
-                                targetText: 'Příprava fotografie'
-                            });
+                        if (typeof file.arrayBuffer === 'function' && files.length === 1) {
                             try {
-                                uploadBlob = await resizeImageBlobToFullHd(file);
-                                if (!/\.jpe?g$/i.test(uploadName)) {
-                                    uploadName = uploadName.replace(/\.[^.]+$/, '') + '.jpg';
-                                }
-                            } catch (resizeErr) {
-                                console.warn('Zmenšení fotografie selhalo, zkouším nahrát originál:', file.name, resizeErr);
-                                uploadBlob = file;
+                                const rawBytes = await file.arrayBuffer();
+                                snapshotBlob = new Blob([rawBytes], { type: file.type || 'image/jpeg' });
+                            } catch (abErr) {
+                                console.warn('Snapshot originálu selhal:', originalName, abErr);
                             }
+                        }
+
+                        if (!resizedBlob && !snapshotBlob) {
+                            // Zkusíme ještě přímý odkaz na file jako poslední možnost
+                            snapshotBlob = file;
+                        }
+
+                        preparedItems.push({
+                            originalName,
+                            originalType: file.type || 'image/jpeg',
+                            originalSize: file.size || 0,
+                            resizedBlob,
+                            snapshotBlob
+                        });
+                    } catch (prepErr) {
+                        failedCount++;
+                        console.error('Chyba při přípravě fotky:', originalName, prepErr);
+                        alert(`Fotku "${originalName}" se nepodařilo načíst z telefonu:\n\n${prepErr && prepErr.message ? prepErr.message : prepErr}`);
+                    }
+                }
+
+                // Teď už jsou data přečtena v paměti, můžeme bezpečně vyčistit input
+                input.value = '';
+
+                if (!preparedItems.length) return;
+
+                // 2) U jedné fotografie se zeptáme na název a zda použít zmenšenou verzi
+                for (const item of preparedItems) {
+                    let uploadBlob = item.resizedBlob || item.snapshotBlob;
+                    let base64Content = null;
+                    try {
+                        let userChoiceName = item.originalName;
+                        let useResized = true;
+
+                        if (preparedItems.length === 1) {
+                            const enteredName = prompt('Název fotky:', userChoiceName);
+                            if (!enteredName || !enteredName.trim()) {
+                                return;
+                            }
+                            userChoiceName = enteredName.trim();
+                            if (item.resizedBlob && item.snapshotBlob) {
+                                useResized = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?\n\nOK = Zmenšit na Full HD\nZrušit = Nahrát v plné (původní) velikosti bez úprav");
+                            }
+                        }
+
+                        uploadBlob = useResized
+                            ? (item.resizedBlob || item.snapshotBlob)
+                            : (item.snapshotBlob || item.resizedBlob);
+
+                        let uploadName = userChoiceName;
+                        if (useResized && item.resizedBlob && !/\.jpe?g$/i.test(uploadName)) {
+                            uploadName = uploadName.replace(/\.[^.]+$/, '') + '.jpg';
                         }
 
                         setUploadProgressUI({
@@ -2363,9 +2413,9 @@
                                 totalBytes: total,
                                 targetText: 'Příprava odeslání'
                             });
-                        }, file.name || 'fotografie');
+                        }, item.originalName);
 
-                        const exactBytes = uploadBlob.size || file.size || 0;
+                        const exactBytes = uploadBlob.size || item.originalSize || 0;
                         const uploadPromise = sendPhotoToGitHub(
                             base64Content,
                             uploadName,
@@ -2375,18 +2425,18 @@
                             folderId,
                             true
                         );
-                        // Uvolníme odkaz na Base64 i během samotného síťového přenosu.
                         base64Content = null;
                         await uploadPromise;
                         uploadedCount++;
                     } catch (err) {
                         failedCount++;
-                        console.error('Chyba při zpracování/nahrávání fotky:', file.name, err);
-                        alert(`Fotku "${file.name}" se nepodařilo nahrát:\n\n${err && err.message ? err.message : err}`);
+                        console.error('Chyba při zpracování/nahrávání fotky:', item.originalName, err);
+                        alert(`Fotku "${item.originalName}" se nepodařilo nahrát:\n\n${err && err.message ? err.message : err}`);
                     } finally {
-                        // Uvolníme velké dočasné řetězce před zpracováním další fotky.
                         base64Content = null;
                         uploadBlob = null;
+                        item.resizedBlob = null;
+                        item.snapshotBlob = null;
                     }
                 }
 
@@ -2394,6 +2444,7 @@
                     alert(`Úspěšně nahráno ${uploadedCount} z ${files.length} fotek.${failedCount ? ` Neúspěšných: ${failedCount}.` : ''}`);
                 }
             } finally {
+                input.value = '';
                 setUploadProgressUI({
                     visible: true,
                     modeText: 'Hotovo',
