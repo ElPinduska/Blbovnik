@@ -223,6 +223,48 @@
             gap: 10px;
             flex-wrap: wrap;
         }
+        .repo-storage-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 11px;
+            border-radius: 8px;
+            background-color: #0f172a;
+            border: 1px solid var(--card-border);
+            font-size: 0.82rem;
+            font-weight: 600;
+            color: var(--text-primary);
+            white-space: nowrap;
+            cursor: default;
+        }
+        .repo-storage-pill .repo-storage-dot {
+            width: 8px;
+            height: 8px;
+            border-radius: 50%;
+            background-color: var(--text-secondary);
+            flex-shrink: 0;
+        }
+        .repo-storage-pill.status-ok { border-color: rgba(34, 197, 94, 0.45); color: #86efac; }
+        .repo-storage-pill.status-ok .repo-storage-dot { background-color: var(--success-color); }
+        .repo-storage-pill.status-warn { border-color: rgba(245, 158, 11, 0.55); color: #fde68a; }
+        .repo-storage-pill.status-warn .repo-storage-dot { background-color: var(--warning-color); }
+        .repo-storage-pill.status-danger { border-color: rgba(239, 68, 68, 0.65); color: #fca5a5; }
+        .repo-storage-pill.status-danger .repo-storage-dot { background-color: var(--danger-color); }
+        .repo-storage-bar {
+            width: 48px;
+            height: 6px;
+            border-radius: 999px;
+            background-color: #1e293b;
+            overflow: hidden;
+            border: 1px solid rgba(148, 163, 184, 0.25);
+        }
+        .repo-storage-bar > span {
+            display: block;
+            height: 100%;
+            width: 0%;
+            background-color: var(--accent-color);
+            transition: width 0.25s ease;
+        }
 
         .mobile-toggle {
             display: none;
@@ -964,6 +1006,11 @@
                 </span>
             </div>
             <div class="top-nav-actions">
+                <div class="repo-storage-pill" id="repo-storage-pill" title="Odhad zaplnění datového repozitáře GitHubu (doporučený limit 1 GB)">
+                    <span class="repo-storage-dot"></span>
+                    <span id="repo-storage-label">Repo: …%</span>
+                    <span class="repo-storage-bar"><span id="repo-storage-bar-fill"></span></span>
+                </div>
                 <button type="button" class="btn btn-secondary" id="btn-refresh-app" onclick="refreshAllData(true)" title="Načíst čerstvá data ze serveru">
                     <i class="fa-solid fa-rotate-right" id="refresh-app-icon"></i> Obnovit
                 </button>
@@ -3871,6 +3918,99 @@
             }
         }
 
+        const REPO_STORAGE_LIMIT_MB = 1024;
+        const REPO_STORAGE_CACHE_MS = 15 * 60 * 1000;
+
+        function renderRepoStorageBadge(data) {
+            const pill = document.getElementById('repo-storage-pill');
+            const label = document.getElementById('repo-storage-label');
+            const fill = document.getElementById('repo-storage-bar-fill');
+            if (!pill || !label || !fill) return;
+
+            pill.classList.remove('status-ok', 'status-warn', 'status-danger');
+
+            if (!data || typeof data.pct !== 'number') {
+                label.textContent = 'Repo: ?%';
+                fill.style.width = '0%';
+                fill.style.backgroundColor = '#64748b';
+                pill.title = 'Velikost repozitáře se nepodařilo načíst';
+                return;
+            }
+
+            const clampedBar = Math.max(0, Math.min(100, data.pct));
+            label.textContent = `Repo: ${data.pct}%`;
+            fill.style.width = `${clampedBar}%`;
+
+            if (data.status === 'danger') {
+                pill.classList.add('status-danger');
+                fill.style.backgroundColor = '#ef4444';
+            } else if (data.status === 'warn') {
+                pill.classList.add('status-warn');
+                fill.style.backgroundColor = '#f59e0b';
+            } else {
+                pill.classList.add('status-ok');
+                fill.style.backgroundColor = '#22c55e';
+            }
+
+            pill.title = `Úložiště GitHub (${GITHUB_CONFIG.repo}): ${data.pct}% (${data.sizeMB} / ${data.targetLimitMB} MB)`;
+        }
+
+        async function updateRepoStorageUsage(force = false) {
+            const cacheKey = `gh_repo_size_${GITHUB_CONFIG.owner}_${GITHUB_CONFIG.repo}`;
+            let cached = null;
+            try {
+                cached = JSON.parse(localStorage.getItem(cacheKey) || 'null');
+            } catch (_) {}
+
+            if (!force && cached && cached.data && (Date.now() - cached.ts < REPO_STORAGE_CACHE_MS)) {
+                renderRepoStorageBadge(cached.data);
+                return cached.data;
+            }
+
+            if (cached && cached.data && !force) {
+                renderRepoStorageBadge(cached.data);
+            }
+
+            try {
+                const headers = { 'Accept': 'application/vnd.github+json' };
+                const token = localStorage.getItem('blbovnik_github_token');
+                if (token) headers['Authorization'] = `Bearer ${token.trim()}`;
+
+                const resp = await fetch(
+                    `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}`,
+                    { headers }
+                );
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+
+                const json = await resp.json();
+                const sizeKB = Number(json.size || 0);
+                const sizeMB = Number((sizeKB / 1024).toFixed(1));
+                const pct = Math.min(999, Math.round((sizeMB / REPO_STORAGE_LIMIT_MB) * 100));
+                const status = pct >= 90 ? 'danger' : (pct >= 70 ? 'warn' : 'ok');
+
+                const data = {
+                    sizeMB,
+                    targetLimitMB: REPO_STORAGE_LIMIT_MB,
+                    pct,
+                    status,
+                    updatedAt: Date.now()
+                };
+
+                try {
+                    localStorage.setItem(cacheKey, JSON.stringify({ ts: Date.now(), data }));
+                } catch (_) {}
+
+                renderRepoStorageBadge(data);
+                return data;
+            } catch (err) {
+                console.warn('Nepodařilo se načíst velikost GitHub repozitáře:', err);
+                if (!cached || !cached.data) {
+                    renderRepoStorageBadge(null);
+                }
+                return null;
+            }
+        }
+
         let isRefreshingAll = false;
         function fetchCollectionWithTimeout(colName, timeoutMs = 60000) {
             const req = db.collection(colName).get({ source: 'server' });
@@ -3900,6 +4040,7 @@
             }, 60000);
 
             try {
+                updateRepoStorageUsage(showFeedback);
                 const [projSnap, subSnap, taskSnap, photoSnap, folderSnap, workSnap, vacSnap, otSnap, fileSnap] = await Promise.all([
                     fetchCollectionWithTimeout('projects'),
                     fetchCollectionWithTimeout('subprojects'),
@@ -3971,6 +4112,7 @@
         renderCalendars();
         renderProjects();
         renderGlobalAllDeadlinesView();
+        updateRepoStorageUsage(false);
 
         if ('serviceWorker' in navigator) {
             window.addEventListener('load', () => {
