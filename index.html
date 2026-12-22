@@ -1086,8 +1086,8 @@
                                 <div id="photo-retry-queue-list" style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 3px;"></div>
                             </div>
                             <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                                <button type="button" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.82rem;" onclick="retryPendingPhotosOneByOne()">
-                                    <i class="fa-solid fa-rotate"></i> Zkusit zbývající po jedné
+                                <button type="button" id="btn-retry-failed-photos" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.82rem;" onclick="retryPendingPhotosOneByOne()">
+                                    <i class="fa-solid fa-rotate"></i> Zkusit znovu
                                 </button>
                                 <button type="button" class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.82rem;" onclick="clearPendingPhotoQueue()">
                                     Skrýt
@@ -2303,7 +2303,8 @@
         let pendingPhotoQueue = {
             subprojectId: null,
             folderId: null,
-            items: [] // { name, status: 'pending' | 'uploaded' | 'failed' }
+            items: [], // { name, status: 'pending' | 'uploaded' | 'failed', file: File | null, blob: Blob | null, resizedBlob: Blob | null, uploadName: string | null }
+            isRetrying: false
         };
 
         function normalizePendingItems() {
@@ -2317,6 +2318,7 @@
             const box = document.getElementById('photo-retry-queue-box');
             const titleEl = document.getElementById('photo-retry-queue-title');
             const listEl = document.getElementById('photo-retry-queue-list');
+            const retryBtn = document.getElementById('btn-retry-failed-photos');
             if (!box || !titleEl || !listEl) return;
 
             const items = normalizePendingItems();
@@ -2332,6 +2334,14 @@
 
             box.style.display = 'block';
             titleEl.textContent = `Přehled dávky: nahráno ${uploadedItems.length} / ${items.length}, zbývá dohrát ${missingItems.length}`;
+
+            if (retryBtn) {
+                const hasRetryableInMemory = missingItems.some(it => it.blob || it.resizedBlob || it.file);
+                retryBtn.disabled = pendingPhotoQueue.isRetrying || missingItems.length === 0;
+                retryBtn.innerHTML = hasRetryableInMemory
+                    ? `<i class="fa-solid fa-rotate"></i> Zkusit znovu (${missingItems.length})`
+                    : `<i class="fa-solid fa-folder-open"></i> Vybrat zbývající (${missingItems.length})`;
+            }
 
             const chipsHtml = items.map(it => {
                 const isUploaded = it.status === 'uploaded';
@@ -2349,19 +2359,144 @@
         }
 
         function clearPendingPhotoQueue() {
-            pendingPhotoQueue = { subprojectId: null, folderId: null, items: [] };
+            pendingPhotoQueue = { subprojectId: null, folderId: null, items: [], isRetrying: false };
             renderPendingPhotoQueue();
         }
 
-        function retryPendingPhotosOneByOne() {
-            const picker = document.getElementById('photo-input');
-            if (!picker) return;
-            alert(
-                'Android Chrome z bezpečnostních důvodů nedovolí znovu otevřít staré File objekty z předchozí dávky.\n' +
-                'Otevře se výběr fotek – vyberte prosím zbývající fotky (ideálně po 3–4 kusech nebo rovnou přes „Soubory“).'
-            );
-            picker.value = '';
-            picker.click();
+        async function retryPendingPhotosOneByOne() {
+            const items = normalizePendingItems();
+            const sameContext = pendingPhotoQueue.subprojectId === currentSubprojectId &&
+                pendingPhotoQueue.folderId === currentFolderId;
+            const failedItems = sameContext ? items.filter(it => it.status !== 'uploaded') : [];
+
+            if (!failedItems.length) {
+                clearPendingPhotoQueue();
+                return;
+            }
+
+            const hasInMemoryData = failedItems.some(it => it.blob || it.resizedBlob || it.file);
+            if (!hasInMemoryData) {
+                const picker = document.getElementById('photo-input');
+                if (!picker) return;
+                alert(
+                    'Soubory už nejsou v paměti prohlížeče.
+' +
+                    'Otevře se výběr fotek – vyberte prosím jen zbývající fotky.'
+                );
+                picker.value = '';
+                picker.click();
+                return;
+            }
+
+            const token = getGitHubToken();
+            if (!token) {
+                alert('Chybí GitHub token!');
+                return;
+            }
+
+            pendingPhotoQueue.isRetrying = true;
+            renderPendingPhotoQueue();
+
+            let retriedOk = 0;
+            let retriedFail = 0;
+
+            try {
+                for (let i = 0; i < failedItems.length; i++) {
+                    const item = failedItems[i];
+                    try {
+                        let sourceBlob = item.resizedBlob || item.blob || null;
+                        if (!sourceBlob && item.file) {
+                            sourceBlob = await resizeImageBlobToFullHd(item.file);
+                        }
+                        if (!sourceBlob) {
+                            throw new Error('Chybí data fotografie pro opakování.');
+                        }
+
+                        const uploadName = item.uploadName || (
+                            /\.jpe?g$/i.test(item.name) ? item.name : item.name.replace(/\.[^.]+$/, '') + '.jpg'
+                        );
+
+                        setUploadProgressUI({
+                            visible: true,
+                            modeText: `Opakuji ${i + 1}/${failedItems.length}`,
+                            fileName: uploadName,
+                            percent: 0,
+                            loadedBytes: 0,
+                            totalBytes: sourceBlob.size || 0,
+                            targetText: 'Příprava odeslání'
+                        });
+
+                        const base64Content = await readBlobAsBase64(sourceBlob, (loaded, total) => {
+                            setUploadProgressUI({
+                                visible: true,
+                                modeText: `Opakuji ${i + 1}/${failedItems.length}`,
+                                fileName: uploadName,
+                                percent: (loaded / total) * 100,
+                                loadedBytes: loaded,
+                                totalBytes: total,
+                                targetText: 'Příprava odeslání'
+                            });
+                        }, item.name);
+
+                        await sendPhotoToGitHub(
+                            base64Content,
+                            uploadName,
+                            sourceBlob.size || 0,
+                            token,
+                            pendingPhotoQueue.subprojectId,
+                            pendingPhotoQueue.folderId,
+                            true
+                        );
+
+                        item.status = 'uploaded';
+                        item.blob = null;
+                        item.resizedBlob = null;
+                        item.file = null;
+                        retriedOk++;
+                    } catch (err) {
+                        item.status = 'failed';
+                        retriedFail++;
+                        console.error('Opakované nahrání fotky selhalo:', item.name, err);
+                    }
+                    renderPendingPhotoQueue();
+                    if (i < failedItems.length - 1) {
+                        await new Promise(r => setTimeout(r, 220));
+                    }
+                }
+
+                if (retriedFail === 0) {
+                    alert(`Všech zbývajících ${retriedOk} fotek se podařilo úspěšně nahrát!`);
+                    clearPendingPhotoQueue();
+                } else {
+                    const stillFailed = normalizePendingItems().filter(it => it.status !== 'uploaded').map(it => it.name);
+                    const retryNow = confirm(
+                        `Dohráno ${retriedOk} z ${failedItems.length} zbývajících fotek.
+` +
+                        `Stále se nepodařilo (${retriedFail}): ${stillFailed.join(', ')}.
+
+` +
+                        `Chcete zkusit znovu jen těchto zbývajících ${retriedFail} fotek?`
+                    );
+                    if (retryNow) {
+                        pendingPhotoQueue.isRetrying = false;
+                        await retryPendingPhotosOneByOne();
+                        return;
+                    }
+                }
+            } finally {
+                pendingPhotoQueue.isRetrying = false;
+                renderPendingPhotoQueue();
+                setUploadProgressUI({
+                    visible: true,
+                    modeText: 'Hotovo',
+                    fileName: retriedFail === 0 ? 'Vše dohráno' : `Dohráno ${retriedOk}, zbývá ${retriedFail}`,
+                    percent: 100,
+                    loadedBytes: 1,
+                    totalBytes: 1,
+                    targetText: 'Dokončeno'
+                });
+                setTimeout(() => setUploadProgressUI({ visible: false }), 1400);
+            }
         }
 
         async function uploadPhoto(event) {
@@ -2524,22 +2659,41 @@
                         }
                     }
                 } else {
-                    const failedNames = [];
-                    const succeededNames = [];
+                    const batchItems = [];
 
                     for (let i = 0; i < files.length; i++) {
                         const file = files[i];
                         const fname = stripTimestampPrefix(file.name || `fotka_${i + 1}`);
+                        let capturedBlob = null;
+                        try {
+                            if (typeof file.arrayBuffer === 'function') {
+                                const buf = await file.arrayBuffer();
+                                capturedBlob = new Blob([buf], { type: file.type || 'image/jpeg' });
+                            }
+                        } catch (_) {}
+
                         try {
                             const res = await prepareAndUploadSingleFile(file, true, i, files.length);
                             if (res && res.ok) {
                                 uploadedCount++;
-                                succeededNames.push(fname);
+                                batchItems.push({ name: fname, status: 'uploaded', file: null, blob: null, resizedBlob: null, uploadName: fname });
                             }
                         } catch (err) {
                             failedCount++;
-                            failedNames.push(fname);
                             console.error('Chyba při dávkovém nahrávání fotky:', fname, err);
+                            let resizedFallback = null;
+                            try {
+                                resizedFallback = await resizeImageBlobToFullHd(capturedBlob || file);
+                            } catch (_) {}
+                            const uploadName = /\.jpe?g$/i.test(fname) ? fname : fname.replace(/\.[^.]+$/, '') + '.jpg';
+                            batchItems.push({
+                                name: fname,
+                                status: 'failed',
+                                file: capturedBlob ? null : file,
+                                blob: capturedBlob,
+                                resizedBlob: resizedFallback,
+                                uploadName
+                            });
                         }
                         if (i < files.length - 1) {
                             await new Promise(r => setTimeout(r, 220));
@@ -2548,25 +2702,26 @@
                     input.value = '';
 
                     if (failedCount > 0) {
-                        const batchItems = files.map((file, idx) => {
-                            const fname = stripTimestampPrefix(file.name || `fotka_${idx + 1}`);
-                            const wasUploaded = succeededNames.includes(fname);
-                            return { name: fname, status: wasUploaded ? 'uploaded' : 'failed' };
-                        });
+                        const failedNames = batchItems.filter(it => it.status !== 'uploaded').map(it => it.name);
                         pendingPhotoQueue = {
                             subprojectId,
                             folderId,
-                            items: batchItems
+                            items: batchItems,
+                            isRetrying: false
                         };
                         renderPendingPhotoQueue();
 
                         const sample = failedNames.slice(0, 5).join(', ');
                         const more = failedNames.length > 5 ? ` a dalších ${failedNames.length - 5}` : '';
-                        alert(
+                        const retryNow = confirm(
                             `Nahráno ${uploadedCount} z ${files.length} fotek.\n` +
-                            `Chybí dokopírovat (${failedCount}): ${sample}${more}.\n\n` +
-                            `Pod tlačítky pro nahrání je označený přehled celé dávky (zeleně OK, červeně CHYBÍ).`
+                            `Nepodařilo se odeslat (${failedCount}): ${sample}${more}.\n\n` +
+                            `Chcete zkusit znovu odeslat jen tyto neúspěšné fotky?`
                         );
+                        if (retryNow) {
+                            await retryPendingPhotosOneByOne();
+                            return;
+                        }
                     } else {
                         clearPendingPhotoQueue();
                     }
@@ -2614,7 +2769,7 @@
                     <img src="${photoUrl}" onclick="previewPhoto('${photoUrl}', '${safeName}')">
                     <div class="photo-footer">
                         <div class="photo-info-row">
-                            <span style="font-weight: 600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:110px;">${safeName}</span>
+                            <span style="font-weight: 600; word-break: break-word; overflow-wrap: anywhere; font-size: 0.8rem;" title="${safeName}">${safeName}</span>
                             ${sizeTag}
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-top: 4px;">
