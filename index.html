@@ -460,6 +460,7 @@
             flex-direction: column;
         }
         .photo-card img { width: 100%; height: 140px; object-fit: cover; cursor: pointer; }
+        .photo-card video { width: 100%; height: 140px; object-fit: contain; background: #020617; display: block; }
         .photo-footer { padding: 10px; display: flex; flex-direction: column; gap: 6px; font-size: 0.85rem; }
         .photo-info-row { display: flex; justify-content: space-between; align-items: center; width: 100%; }
         .size-tag { font-size: 0.75rem; color: var(--accent-color); background: rgba(56, 189, 248, 0.1); padding: 2px 6px; border-radius: 4px; }
@@ -1049,7 +1050,7 @@
                 <!-- SEKCE FOTEK -->
                 <section class="project-section">
                     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; flex-wrap: wrap; gap: 10px;">
-                        <h2><i class="fa-solid fa-images" style="color: var(--photo-color);"></i> Fotky</h2>
+                        <h2><i class="fa-solid fa-photo-film" style="color: var(--photo-color);"></i> Fotky &amp; videa</h2>
                         <div style="display: flex; gap: 10px; flex-wrap: wrap;">
                             <label for="photo-camera-input" class="btn btn-primary" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 8px; background-color: var(--photo-color); color: #ffffff;">
                                 <i class="fa-solid fa-camera"></i> Vyfotit
@@ -1060,11 +1061,15 @@
                             <label for="photo-files-input" class="btn btn-secondary" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 8px;">
                                 <i class="fa-solid fa-folder-open"></i> Vybrat přes Soubory
                             </label>
+                            <label for="video-files-input" class="btn btn-secondary" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 8px;">
+                                <i class="fa-solid fa-video"></i> Nahrát video
+                            </label>
                         </div>
                         <input type="file" id="photo-camera-input" accept="image/*" capture="environment" style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
                         <input type="file" id="photo-input" accept="image/*" multiple style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
                         <!-- Bez atributu accept Android obvykle nabídne systémový výběr Soubory místo Photo Pickeru. -->
                         <input type="file" id="photo-files-input" multiple style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
+                        <input type="file" id="video-files-input" multiple style="display: none;" onclick="this.value=null" onchange="uploadVideo(event)">
                     </div>
 
                     <div class="photo-upload-boxes">
@@ -1437,6 +1442,23 @@
     <img src="${safeUrl}" alt="${safeTitle}">
 </body>
 </html>`);
+            previewWindow.document.close();
+        }
+
+        function previewVideo(url, name) {
+            const cleanName = stripTimestampPrefix(name || 'video');
+            const previewWindow = window.open('', '_blank');
+            if (!previewWindow) {
+                alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
+                return;
+            }
+            const safeTitle = escapeHtml(cleanName);
+            const safeUrl = escapeHtml(String(url || ''));
+            previewWindow.document.open();
+            previewWindow.document.write(`<!DOCTYPE html>
+<html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>${safeTitle}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0f172a;color:#f8fafc;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:14px}.caption{font-weight:600;text-align:center;overflow-wrap:anywhere}video{width:100%;max-width:1200px;max-height:88vh;background:#000;border-radius:8px}</style></head>
+<body><div class="caption">${safeTitle}</div><video src="${safeUrl}" controls autoplay playsinline preload="metadata"></video></body></html>`);
             previewWindow.document.close();
         }
 
@@ -2130,6 +2152,77 @@
             }
         }
 
+        async function sendVideoToGitHub(base64Content, file, token, subprojectId, folderId) {
+            const cleanName = stripTimestampPrefix((file.name || 'video').trim()).replace(/[\/:*?"<>|]/g, '_');
+            const filePath = `videos/subproject_${subprojectId}/${Date.now()}_${cleanName}`;
+            const encodedPath = filePath.split('/').map(part => encodeURIComponent(part)).join('/');
+            const downloadUrl = `https://raw.githubusercontent.com/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/${GITHUB_CONFIG.branch}/${encodedPath}`;
+            const apiUrl = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${encodedPath}`;
+            const payloadStr = JSON.stringify({ message: 'Upload video via Blbovnik', content: base64Content, branch: GITHUB_CONFIG.branch });
+            base64Content = null;
+
+            const data = await xhrRequestWithProgress({
+                method: 'PUT', url: apiUrl, token,
+                headers: { 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
+                body: payloadStr, fileName: cleanName, modeText: 'Nahrávám video',
+                targetText: 'GitHub Repo', displayTotalBytes: payloadStr.length
+            });
+            if (!data.content || !data.content.path) throw new Error('GitHub nepotvrdil uložení videa.');
+
+            const record = {
+                subprojectId, folderId, name: cleanName, url: downloadUrl,
+                size: file.size, isPhoto: true, isVideo: true
+            };
+            if (isFirebaseActive) {
+                await db.collection('photos').add(record);
+            } else {
+                localFiles.push({ id: 'vid_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7), isPhoto: true, ...record, content: downloadUrl });
+            }
+        }
+
+        async function uploadVideo(event) {
+            const input = event.target;
+            const files = Array.from(input.files || []);
+            if (!files.length) return;
+            const subprojectId = currentSubprojectId;
+            const folderId = currentFolderId;
+            if (!subprojectId) { input.value = ''; alert('Nejdříve otevřete podprojekt.'); return; }
+            const token = getGitHubToken();
+            if (!token) { input.value = ''; alert('Chybí GitHub token!'); return; }
+
+            const MAX_VIDEO_BYTES = 100 * 1024 * 1024;
+            let uploaded = 0;
+            const failed = [];
+            try {
+                for (let i = 0; i < files.length; i++) {
+                    const file = files[i];
+                    const looksLikeVideo = (file.type && file.type.startsWith('video/')) || /\.(mp4|mov|m4v|webm|avi|mkv|3gp|mpeg|mpg)$/i.test(file.name || '');
+                    if (!looksLikeVideo) { failed.push(`${file.name}: není rozpoznáno jako video`); continue; }
+                    if (file.size > MAX_VIDEO_BYTES) { failed.push(`${file.name}: má více než 100 MB`); continue; }
+                    try {
+                        setUploadProgressUI({ visible: true, modeText: `Připravuji video ${i + 1}/${files.length}`, fileName: file.name, percent: 0, loadedBytes: 0, totalBytes: file.size, targetText: 'GitHub Repo' });
+                        const base64Content = await readBlobAsBase64(file, (loaded, total) => {
+                            setUploadProgressUI({ visible: true, modeText: `Připravuji video ${i + 1}/${files.length}`, fileName: file.name, percent: (loaded / total) * 100, loadedBytes: loaded, totalBytes: total, targetText: 'Příprava odeslání' });
+                        }, file.name);
+                        await sendVideoToGitHub(base64Content, file, token, subprojectId, folderId);
+                        uploaded++;
+                        if (currentSubprojectId === subprojectId && currentFolderId === folderId) renderPhotos();
+                    } catch (err) {
+                        console.error('Chyba při nahrávání videa:', file.name, err);
+                        failed.push(`${file.name}: ${err.message || err}`);
+                    }
+                }
+                if (uploaded) renderPhotos();
+                let message = `Úspěšně nahráno ${uploaded} z ${files.length} videí.`;
+                if (failed.length) message += `\n\nNenahráno (${failed.length}):\n${failed.slice(0, 5).join('\n')}${failed.length > 5 ? `\nA dalších ${failed.length - 5}.` : ''}`;
+                alert(message);
+            } finally {
+                input.value = '';
+                setUploadProgressUI({ visible: true, modeText: 'Hotovo', fileName: `Nahráno ${uploaded} z ${files.length} videí`, percent: 100, loadedBytes: 1, totalBytes: 1, targetText: 'Dokončeno' });
+                setTimeout(() => setUploadProgressUI({ visible: false }), 1600);
+            }
+        }
+
         // Převede Blob/File na Base64 až ve chvíli, kdy je potřeba odeslání.
         // Na rozdíl od původního postupu se nejprve nevytváří velký Data URL řetězec
         // celé fotografie a následně další kopie při zmenšování.
@@ -2602,7 +2695,7 @@
             const allPhotos = [...(isFirebaseActive ? firebasePhotos : []), ...localFiles].filter(f => f.isPhoto && f.subprojectId === currentSubprojectId && (f.folderId || 'root') === currentFolderId);
 
             if (allPhotos.length === 0) {
-                grid.innerHTML = '<p style="color: var(--text-secondary); grid-column: 1/-1;">Zatím žádné fotky v této složce.</p>';
+                grid.innerHTML = '<p style="color: var(--text-secondary); grid-column: 1/-1;">Zatím žádné fotky ani videa v této složce.</p>';
                 return;
             }
 
@@ -2611,19 +2704,24 @@
                 card.className = 'photo-card';
                 const sizeStr = formatBytes(p.size);
                 const sizeTag = sizeStr ? `<span class="size-tag">${sizeStr}</span>` : '';
-                const photoUrl = p.content || p.url;
-                const cleanName = stripTimestampPrefix(p.name || 'fotka');
+                const mediaUrl = p.content || p.url;
+                const cleanName = stripTimestampPrefix(p.name || (p.isVideo ? 'video' : 'fotka'));
                 const safeName = escapeHtml(cleanName);
+                const safeUrl = escapeHtml(String(mediaUrl || ''));
+                const mediaMarkup = p.isVideo
+                    ? `<video src="${safeUrl}" controls playsinline preload="metadata" title="${safeName}"></video>`
+                    : `<img src="${safeUrl}" alt="${safeName}" onclick="previewPhoto('${safeUrl}', '${safeName}')">`;
 
                 card.innerHTML = `
-                    <img src="${photoUrl}" onclick="previewPhoto('${photoUrl}', '${safeName}')">
+                    ${mediaMarkup}
                     <div class="photo-footer">
                         <div class="photo-info-row">
-                            <span style="font-weight: 600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:110px;">${safeName}</span>
+                            <span style="font-weight: 600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:110px;" title="${safeName}">${safeName}</span>
                             ${sizeTag}
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-top: 4px;">
-                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="downloadCleanFile('${photoUrl}', '${safeName}')" title="Stáhnout"><i class="fa-solid fa-download"></i></button>
+                            ${p.isVideo ? `<button class="btn btn-primary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="previewVideo('${safeUrl}', '${safeName}')" title="Přehrát video"><i class="fa-solid fa-play"></i></button>` : ''}
+                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="downloadCleanFile('${safeUrl}', '${safeName}')" title="Stáhnout"><i class="fa-solid fa-download"></i></button>
                             <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="renamePhoto('${p.id}')" title="Přejmenovat"><i class="fa-solid fa-pen"></i></button>
                             <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="openMoveModal('${p.id}', 'photo', '${safeName}')" title="Přesunout"><i class="fa-solid fa-folder-tree"></i></button>
                             <button class="btn-icon" style="color: var(--danger-color); padding: 2px 4px;" onclick="deletePhoto('${p.id}', '${safeName}')" title="Smazat"><i class="fa-solid fa-trash"></i></button>
@@ -2639,8 +2737,8 @@
             const photoObj = allPhotos.find(p => p.id === id);
             if (!photoObj) return;
 
-            const currentCleanName = stripTimestampPrefix(photoObj.name || 'fotka');
-            const newRawName = prompt('Nový název fotky:', currentCleanName);
+            const currentCleanName = stripTimestampPrefix(photoObj.name || (photoObj.isVideo ? 'video' : 'fotka'));
+            const newRawName = prompt(photoObj.isVideo ? 'Nový název videa:' : 'Nový název fotky:', currentCleanName);
             if (newRawName === null) return;
 
             const newCleanName = stripTimestampPrefix(newRawName).trim().replace(/[\/:*?"<>|]/g, '_');
@@ -2676,7 +2774,8 @@
         }
 
         function deletePhoto(id, name) {
-            if (!confirm(`Smazat fotku "${name}"?`)) return;
+            const item = [...firebasePhotos, ...localFiles].find(f => f.id === id);
+            if (!confirm(`${item && item.isVideo ? 'Smazat video' : 'Smazat fotku'} "${name}"?`)) return;
             localFiles = localFiles.filter(f => f.id !== id);
             renderPhotos();
             if (isFirebaseActive) db.collection('photos').doc(id).delete();
