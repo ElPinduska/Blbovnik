@@ -2379,8 +2379,7 @@
                 const picker = document.getElementById('photo-input');
                 if (!picker) return;
                 alert(
-                    'Soubory už nejsou v paměti prohlížeče.
-' +
+                    'Soubory už nejsou v paměti prohlížeče.\n' +
                     'Otevře se výběr fotek – vyberte prosím jen zbývající fotky.'
                 );
                 picker.value = '';
@@ -2470,11 +2469,8 @@
                 } else {
                     const stillFailed = normalizePendingItems().filter(it => it.status !== 'uploaded').map(it => it.name);
                     const retryNow = confirm(
-                        `Dohráno ${retriedOk} z ${failedItems.length} zbývajících fotek.
-` +
-                        `Stále se nepodařilo (${retriedFail}): ${stillFailed.join(', ')}.
-
-` +
+                        `Dohráno ${retriedOk} z ${failedItems.length} zbývajících fotek.\n` +
+                        `Stále se nepodařilo (${retriedFail}): ${stillFailed.join(', ')}.\n\n` +
                         `Chcete zkusit znovu jen těchto zbývajících ${retriedFail} fotek?`
                     );
                     if (retryNow) {
