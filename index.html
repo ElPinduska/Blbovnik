@@ -2303,8 +2303,15 @@
         let pendingPhotoQueue = {
             subprojectId: null,
             folderId: null,
-            names: []
+            items: [] // { name, status: 'pending' | 'uploaded' | 'failed' }
         };
+
+        function normalizePendingItems() {
+            if (!Array.isArray(pendingPhotoQueue.items)) {
+                pendingPhotoQueue.items = [];
+            }
+            return pendingPhotoQueue.items;
+        }
 
         function renderPendingPhotoQueue() {
             const box = document.getElementById('photo-retry-queue-box');
@@ -2312,20 +2319,37 @@
             const listEl = document.getElementById('photo-retry-queue-list');
             if (!box || !titleEl || !listEl) return;
 
+            const items = normalizePendingItems();
             const sameContext = pendingPhotoQueue.subprojectId === currentSubprojectId &&
                 pendingPhotoQueue.folderId === currentFolderId;
-            if (!sameContext || !pendingPhotoQueue.names.length) {
+            if (!sameContext || !items.length) {
                 box.style.display = 'none';
                 return;
             }
 
+            const missingItems = items.filter(it => it.status !== 'uploaded');
+            const uploadedItems = items.filter(it => it.status === 'uploaded');
+
             box.style.display = 'block';
-            titleEl.textContent = `Zbývá dohrát (${pendingPhotoQueue.names.length}):`;
-            listEl.textContent = pendingPhotoQueue.names.join(', ');
+            titleEl.textContent = `Přehled dávky: nahráno ${uploadedItems.length} / ${items.length}, zbývá dohrát ${missingItems.length}`;
+
+            const chipsHtml = items.map(it => {
+                const isUploaded = it.status === 'uploaded';
+                const bg = isUploaded ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.18)';
+                const border = isUploaded ? 'rgba(34, 197, 94, 0.55)' : 'rgba(239, 68, 68, 0.65)';
+                const color = isUploaded ? '#86efac' : '#fca5a5';
+                const icon = isUploaded ? 'fa-check' : 'fa-xmark';
+                const label = isUploaded ? 'OK' : 'CHYBÍ';
+                return `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;background:${bg};border:1px solid ${border};color:${color};font-size:0.78rem;font-weight:600;">
+                    <i class="fa-solid ${icon}"></i> ${escapeHtml(it.name)} <span style="opacity:0.85;">(${label})</span>
+                </span>`;
+            }).join(' ');
+
+            listEl.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${chipsHtml}</div>`;
         }
 
         function clearPendingPhotoQueue() {
-            pendingPhotoQueue = { subprojectId: null, folderId: null, names: [] };
+            pendingPhotoQueue = { subprojectId: null, folderId: null, items: [] };
             renderPendingPhotoQueue();
         }
 
@@ -2491,9 +2515,11 @@
                     if (res && res.skipped) return;
                     if (res && res.ok) {
                         uploadedCount++;
-                        if (pendingPhotoQueue.names.length) {
-                            const targetName = stripTimestampPrefix(files[0].name || '');
-                            pendingPhotoQueue.names = pendingPhotoQueue.names.filter(n => n !== targetName);
+                        const items = normalizePendingItems();
+                        const targetName = stripTimestampPrefix(files[0].name || '');
+                        const match = items.find(it => it.name === targetName && it.status !== 'uploaded');
+                        if (match) {
+                            match.status = 'uploaded';
                             renderPendingPhotoQueue();
                         }
                     }
@@ -2522,10 +2548,15 @@
                     input.value = '';
 
                     if (failedCount > 0) {
+                        const batchItems = files.map((file, idx) => {
+                            const fname = stripTimestampPrefix(file.name || `fotka_${idx + 1}`);
+                            const wasUploaded = succeededNames.includes(fname);
+                            return { name: fname, status: wasUploaded ? 'uploaded' : 'failed' };
+                        });
                         pendingPhotoQueue = {
                             subprojectId,
                             folderId,
-                            names: failedNames
+                            items: batchItems
                         };
                         renderPendingPhotoQueue();
 
@@ -2533,8 +2564,8 @@
                         const more = failedNames.length > 5 ? ` a dalších ${failedNames.length - 5}` : '';
                         alert(
                             `Nahráno ${uploadedCount} z ${files.length} fotek.\n` +
-                            `Nepodařilo se načíst/nahrát (${failedCount}): ${sample}${more}.\n\n` +
-                            `Seznam zbývajících fotek je uložen pod tlačítky pro nahrání – v Android Chrome je u velkých dávek nejlepší posílat po 3–4 fotkách nebo přes "Soubory".`
+                            `Chybí dokopírovat (${failedCount}): ${sample}${more}.\n\n` +
+                            `Pod tlačítky pro nahrání je označený přehled celé dávky (zeleně OK, červeně CHYBÍ).`
                         );
                     } else {
                         clearPendingPhotoQueue();
