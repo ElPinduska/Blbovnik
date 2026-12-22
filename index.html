@@ -1078,6 +1078,24 @@
                         <input type="file" id="photo-input-drag" accept="image/*" multiple style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
                     </div>
 
+                    <div id="photo-retry-queue-box" style="display: none; margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: rgba(245, 158, 11, 0.12); border: 1px solid var(--warning-color);">
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+                            <div style="font-size: 0.88rem; color: #fde68a;">
+                                <i class="fa-solid fa-triangle-exclamation"></i>
+                                <strong id="photo-retry-queue-title">Zbývající fotky k dohrání</strong>
+                                <div id="photo-retry-queue-list" style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 3px;"></div>
+                            </div>
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                <button type="button" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.82rem;" onclick="retryPendingPhotosOneByOne()">
+                                    <i class="fa-solid fa-rotate"></i> Zkusit zbývající po jedné
+                                </button>
+                                <button type="button" class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.82rem;" onclick="clearPendingPhotoQueue()">
+                                    Skrýt
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
                     <div class="photo-grid" id="photo-grid"></div>
                 </section>
 
@@ -2282,6 +2300,46 @@
             }
         }
 
+        let pendingPhotoQueue = {
+            subprojectId: null,
+            folderId: null,
+            names: []
+        };
+
+        function renderPendingPhotoQueue() {
+            const box = document.getElementById('photo-retry-queue-box');
+            const titleEl = document.getElementById('photo-retry-queue-title');
+            const listEl = document.getElementById('photo-retry-queue-list');
+            if (!box || !titleEl || !listEl) return;
+
+            const sameContext = pendingPhotoQueue.subprojectId === currentSubprojectId &&
+                pendingPhotoQueue.folderId === currentFolderId;
+            if (!sameContext || !pendingPhotoQueue.names.length) {
+                box.style.display = 'none';
+                return;
+            }
+
+            box.style.display = 'block';
+            titleEl.textContent = `Zbývá dohrát (${pendingPhotoQueue.names.length}):`;
+            listEl.textContent = pendingPhotoQueue.names.join(', ');
+        }
+
+        function clearPendingPhotoQueue() {
+            pendingPhotoQueue = { subprojectId: null, folderId: null, names: [] };
+            renderPendingPhotoQueue();
+        }
+
+        function retryPendingPhotosOneByOne() {
+            const picker = document.getElementById('photo-input');
+            if (!picker) return;
+            alert(
+                'Android Chrome z bezpečnostních důvodů nedovolí znovu otevřít staré File objekty z předchozí dávky.\n' +
+                'Otevře se výběr fotek – vyberte prosím zbývající fotky (ideálně po 3–4 kusech nebo rovnou přes „Soubory“).'
+            );
+            picker.value = '';
+            picker.click();
+        }
+
         async function uploadPhoto(event) {
             const input = event.target;
             const files = Array.from(input.files || []);
@@ -2305,151 +2363,181 @@
             let uploadedCount = 0;
             let failedCount = 0;
 
-            try {
-                // Pomocná funkce: načte a zpracuje JEDNU fotku se záchranou při dočasném
-                // zneplatnění content:// URI v Android Chrome (typicky u dávky 5+ fotek).
-                async function prepareAndUploadSingleFile(file, isBatch, batchIndex, batchTotal) {
-                    const originalName = stripTimestampPrefix(file.name || 'fotka');
-                    const batchPrefix = isBatch ? `[${batchIndex + 1}/${batchTotal}] ` : '';
-                    let uploadBlob = null;
-                    let snapshotBlob = null;
-                    let base64Content = null;
+            // V Android Chrome u dávek 5+ fotek z galerie často selže přímé čtení File objektu
+            // (NotReadableError / permission revoked), zatímco čerstvá kopie přes FileReader/slice
+            // nebo menší pod-dávky projdou. Zkusíme proto:
+            // 1) načíst surový Blob do paměti (s retry),
+            // 2) zmenšit přes resizeImageBlobToFullHd,
+            // 3) při selhání fallback na menší dávku / zapsání do fronty k dohrání.
+            async function prepareAndUploadSingleFile(file, isBatch, batchIndex, batchTotal) {
+                const originalName = stripTimestampPrefix(file.name || 'fotka');
+                const batchPrefix = isBatch ? `[${batchIndex + 1}/${batchTotal}] ` : '';
+                let uploadBlob = null;
+                let snapshotBlob = null;
+                let base64Content = null;
 
-                    const readFileWithRetry = async (readerFn, label) => {
-                        let lastErr = null;
-                        for (let attempt = 0; attempt < 3; attempt++) {
-                            try {
-                                return await readerFn();
-                            } catch (err) {
-                                lastErr = err;
-                                const msg = String((err && err.message) || err || '').toLowerCase();
-                                const isPermissionErr = msg.includes('could not be read') || msg.includes('permission') || msg.includes('notreadable');
-                                if (!isPermissionErr && attempt >= 1) break;
-                                await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
-                            }
+                const readFileWithRetry = async (readerFn, label) => {
+                    let lastErr = null;
+                    for (let attempt = 0; attempt < 3; attempt++) {
+                        try {
+                            return await readerFn();
+                        } catch (err) {
+                            lastErr = err;
+                            const msg = String((err && err.message) || err || '').toLowerCase();
+                            const isPermissionErr = msg.includes('could not be read') || msg.includes('permission') || msg.includes('notreadable');
+                            if (!isPermissionErr && attempt >= 1) break;
+                            await new Promise(r => setTimeout(r, 350 * (attempt + 1)));
                         }
-                        throw lastErr || new Error(`Nepodařilo se načíst ${label}.`);
-                    };
+                    }
+                    throw lastErr || new Error(`Nepodařilo se načíst ${label}.`);
+                };
 
+                try {
+                    setUploadProgressUI({
+                        visible: true,
+                        modeText: isBatch ? `Nahrávám dávku ${batchIndex + 1}/${batchTotal}` : 'Připravuji fotografii',
+                        fileName: `${batchPrefix}${originalName}`,
+                        percent: 0,
+                        loadedBytes: 0,
+                        totalBytes: file.size || 0,
+                        targetText: 'Načítání z galerie'
+                    });
+
+                    // V dávce zkusíme nejprve rychle zmenšit přímo z file; pokud to selže,
+                    // zkusíme čerstvou slice/arrayBuffer kopii (někdy obnoví URI handle).
+                    let resizedBlob = null;
                     try {
+                        resizedBlob = await readFileWithRetry(() => resizeImageBlobToFullHd(file), 'náhled fotky');
+                    } catch (resizeErr) {
+                        console.warn('Zmenšení fotky selhalo, zkouším slice/snapshot:', originalName, resizeErr);
+                        if (typeof file.slice === 'function') {
+                            try {
+                                const sliced = file.slice(0, file.size, file.type || 'image/jpeg');
+                                resizedBlob = await readFileWithRetry(() => resizeImageBlobToFullHd(sliced), 'náhled fotky (slice)');
+                            } catch (_) {}
+                        }
+                    }
+
+                    if (!isBatch && typeof file.arrayBuffer === 'function') {
+                        try {
+                            const rawBytes = await readFileWithRetry(() => file.arrayBuffer(), 'originál fotky');
+                            snapshotBlob = new Blob([rawBytes], { type: file.type || 'image/jpeg' });
+                        } catch (abErr) {
+                            console.warn('Snapshot originálu selhal:', originalName, abErr);
+                        }
+                    }
+
+                    let userChoiceName = originalName;
+                    let useResized = true;
+
+                    if (!isBatch) {
+                        const enteredName = prompt('Název fotky:', userChoiceName);
+                        if (!enteredName || !enteredName.trim()) {
+                            return { skipped: true };
+                        }
+                        userChoiceName = enteredName.trim();
+                        if (resizedBlob && snapshotBlob) {
+                            useResized = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?\n\nOK = Zmenšit na Full HD\nZrušit = Nahrát v plné (původní) velikosti bez úprav");
+                        }
+                    }
+
+                    uploadBlob = useResized
+                        ? (resizedBlob || snapshotBlob || file)
+                        : (snapshotBlob || resizedBlob || file);
+
+                    let uploadName = userChoiceName;
+                    if (useResized && resizedBlob && !/\.jpe?g$/i.test(uploadName)) {
+                        uploadName = uploadName.replace(/\.[^.]+$/, '') + '.jpg';
+                    }
+
+                    base64Content = await readFileWithRetry(() => readBlobAsBase64(uploadBlob, (loaded, total) => {
                         setUploadProgressUI({
                             visible: true,
-                            modeText: isBatch ? `Nahrávám dávku ${batchIndex + 1}/${batchTotal}` : 'Připravuji fotografii',
-                            fileName: `${batchPrefix}${originalName}`,
-                            percent: 0,
-                            loadedBytes: 0,
-                            totalBytes: file.size || 0,
-                            targetText: 'Načítání z galerie'
+                            modeText: isBatch ? `Připravuji ${batchIndex + 1}/${batchTotal}` : 'Připravuji fotografii',
+                            fileName: `${batchPrefix}${uploadName}`,
+                            percent: (loaded / total) * 100,
+                            loadedBytes: loaded,
+                            totalBytes: total,
+                            targetText: 'Příprava odeslání'
                         });
+                    }, originalName), 'Base64');
 
-                        let resizedBlob = null;
-                        try {
-                            resizedBlob = await readFileWithRetry(() => resizeImageBlobToFullHd(file), 'náhled fotky');
-                        } catch (resizeErr) {
-                            console.warn('Zmenšení fotky selhalo, zkouším snapshot:', originalName, resizeErr);
-                        }
-
-                        if (!isBatch && typeof file.arrayBuffer === 'function') {
-                            try {
-                                const rawBytes = await readFileWithRetry(() => file.arrayBuffer(), 'originál fotky');
-                                snapshotBlob = new Blob([rawBytes], { type: file.type || 'image/jpeg' });
-                            } catch (abErr) {
-                                console.warn('Snapshot originálu selhal:', originalName, abErr);
-                            }
-                        }
-
-                        let userChoiceName = originalName;
-                        let useResized = true;
-
-                        if (!isBatch) {
-                            const enteredName = prompt('Název fotky:', userChoiceName);
-                            if (!enteredName || !enteredName.trim()) {
-                                return { skipped: true };
-                            }
-                            userChoiceName = enteredName.trim();
-                            if (resizedBlob && snapshotBlob) {
-                                useResized = confirm("Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?\n\nOK = Zmenšit na Full HD\nZrušit = Nahrát v plné (původní) velikosti bez úprav");
-                            }
-                        }
-
-                        uploadBlob = useResized
-                            ? (resizedBlob || snapshotBlob || file)
-                            : (snapshotBlob || resizedBlob || file);
-
-                        let uploadName = userChoiceName;
-                        if (useResized && resizedBlob && !/\.jpe?g$/i.test(uploadName)) {
-                            uploadName = uploadName.replace(/\.[^.]+$/, '') + '.jpg';
-                        }
-
-                        base64Content = await readFileWithRetry(() => readBlobAsBase64(uploadBlob, (loaded, total) => {
-                            setUploadProgressUI({
-                                visible: true,
-                                modeText: isBatch ? `Připravuji ${batchIndex + 1}/${batchTotal}` : 'Připravuji fotografii',
-                                fileName: `${batchPrefix}${uploadName}`,
-                                percent: (loaded / total) * 100,
-                                loadedBytes: loaded,
-                                totalBytes: total,
-                                targetText: 'Příprava odeslání'
-                            });
-                        }, originalName), 'Base64');
-
-                        const exactBytes = uploadBlob.size || file.size || 0;
-                        const uploadPromise = sendPhotoToGitHub(
-                            base64Content,
-                            uploadName,
-                            exactBytes,
-                            token,
-                            subprojectId,
-                            folderId,
-                            true
-                        );
-                        base64Content = null;
-                        await uploadPromise;
-                        return { ok: true, name: originalName };
-                    } finally {
-                        base64Content = null;
-                        uploadBlob = null;
-                        resizedBlob = null;
-                        snapshotBlob = null;
-                    }
+                    const exactBytes = uploadBlob.size || file.size || 0;
+                    const uploadPromise = sendPhotoToGitHub(
+                        base64Content,
+                        uploadName,
+                        exactBytes,
+                        token,
+                        subprojectId,
+                        folderId,
+                        true
+                    );
+                    base64Content = null;
+                    await uploadPromise;
+                    return { ok: true, name: originalName };
+                } finally {
+                    base64Content = null;
+                    uploadBlob = null;
+                    resizedBlob = null;
+                    snapshotBlob = null;
                 }
+            }
 
+            try {
                 const isBatch = files.length > 1;
                 if (!isBatch) {
                     const res = await prepareAndUploadSingleFile(files[0], false, 0, 1);
                     input.value = '';
                     if (res && res.skipped) return;
-                    if (res && res.ok) uploadedCount++;
+                    if (res && res.ok) {
+                        uploadedCount++;
+                        if (pendingPhotoQueue.names.length) {
+                            const targetName = stripTimestampPrefix(files[0].name || '');
+                            pendingPhotoQueue.names = pendingPhotoQueue.names.filter(n => n !== targetName);
+                            renderPendingPhotoQueue();
+                        }
+                    }
                 } else {
-                    // U více fotek zpracováváme PO JEDNÉ (zmenšit -> Base64 -> odeslat -> uvolnit RAM),
-                    // aby Chrome nezabil dávku a při chybě u jedné fotky pokračujeme dál.
                     const failedNames = [];
+                    const succeededNames = [];
+
                     for (let i = 0; i < files.length; i++) {
                         const file = files[i];
+                        const fname = stripTimestampPrefix(file.name || `fotka_${i + 1}`);
                         try {
                             const res = await prepareAndUploadSingleFile(file, true, i, files.length);
-                            if (res && res.ok) uploadedCount++;
+                            if (res && res.ok) {
+                                uploadedCount++;
+                                succeededNames.push(fname);
+                            }
                         } catch (err) {
                             failedCount++;
-                            const fname = stripTimestampPrefix(file.name || `fotka_${i + 1}`);
                             failedNames.push(fname);
                             console.error('Chyba při dávkovém nahrávání fotky:', fname, err);
                         }
-                        // Krátká pauza mezi fotkami, aby Android uvolnil paměť a URI handle
                         if (i < files.length - 1) {
-                            await new Promise(r => setTimeout(r, 180));
+                            await new Promise(r => setTimeout(r, 220));
                         }
                     }
                     input.value = '';
 
                     if (failedCount > 0) {
+                        pendingPhotoQueue = {
+                            subprojectId,
+                            folderId,
+                            names: failedNames
+                        };
+                        renderPendingPhotoQueue();
+
                         const sample = failedNames.slice(0, 5).join(', ');
                         const more = failedNames.length > 5 ? ` a dalších ${failedNames.length - 5}` : '';
                         alert(
                             `Nahráno ${uploadedCount} z ${files.length} fotek.\n` +
                             `Nepodařilo se načíst/nahrát (${failedCount}): ${sample}${more}.\n\n` +
-                            `Tip: U těchto fotek Android dočasně zneplatnil přístup z galerie – zkuste je nahrát po jedné nebo přes "Soubory".`
+                            `Seznam zbývajících fotek je uložen pod tlačítky pro nahrání – v Android Chrome je u velkých dávek nejlepší posílat po 3–4 fotkách nebo přes "Soubory".`
                         );
+                    } else {
+                        clearPendingPhotoQueue();
                     }
                 }
 
@@ -2575,6 +2663,7 @@
             renderFolderGrid();
             renderFiles();
             renderPhotos();
+            renderPendingPhotoQueue();
         }
 
         function getActiveSubprojectName() {
