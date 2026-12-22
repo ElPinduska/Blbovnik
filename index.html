@@ -1008,7 +1008,7 @@
             <div class="top-nav-actions">
                 <div class="repo-storage-pill" id="repo-storage-pill" title="Odhad zaplnění datového repozitáře GitHubu (doporučený limit 1 GB)">
                     <span class="repo-storage-dot"></span>
-                    <span id="repo-storage-label">Repo: …%</span>
+                    <span id="repo-storage-label">Uložiště: …%</span>
                     <span class="repo-storage-bar"><span id="repo-storage-bar-fill"></span></span>
                 </div>
                 <button type="button" class="btn btn-secondary" id="btn-refresh-app" onclick="refreshAllData(true)" title="Načíst čerstvá data ze serveru">
@@ -3930,7 +3930,7 @@
             pill.classList.remove('status-ok', 'status-warn', 'status-danger');
 
             if (!data || typeof data.pct !== 'number') {
-                label.textContent = 'Repo: ?%';
+                label.textContent = 'Uložiště: ?%';
                 fill.style.width = '0%';
                 fill.style.backgroundColor = '#64748b';
                 pill.title = 'Velikost repozitáře se nepodařilo načíst';
@@ -3938,7 +3938,7 @@
             }
 
             const clampedBar = Math.max(0, Math.min(100, data.pct));
-            label.textContent = `Repo: ${data.pct}%`;
+            label.textContent = `Uložiště: ${data.pct}%`;
             fill.style.width = `${clampedBar}%`;
 
             if (data.status === 'danger') {
