@@ -865,8 +865,7 @@
             font-weight: 700;
             color: #7dd3fc;
             background: rgba(56, 189, 248, 0.25);
-            border: 1px solid rgba(56, 189, 94, 0.0);
-            border-color: rgba(56, 189, 248, 0.55);
+            border: 1px solid rgba(56, 189, 248, 0.55);
             border-radius: 6px;
             padding: 2px 6px;
             align-self: flex-start;
@@ -1601,35 +1600,31 @@
             return String(name || '').replace(/^\d{10,}_/, '');
         }
 
+        function isSafeMediaUrl(url) {
+            const val = String(url || '').trim();
+            return /^(https?:|blob:|data:image\/|data:video\/)/i.test(val);
+        }
+
         function previewPhoto(url, name) {
             const cleanName = stripTimestampPrefix(name || 'fotka');
+            if (!isSafeMediaUrl(url)) {
+                alert('Neplatná nebo nebezpečná URL fotky.');
+                return;
+            }
             const previewWindow = window.open('', '_blank');
             if (!previewWindow) {
                 alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
                 return;
             }
-            const safeTitle = escapeHtml(cleanName);
-            const safeUrl = String(url || '').replace(/"/g, '&quot;');
-            previewWindow.document.open();
-            previewWindow.document.write(`<!DOCTYPE html>
-<html lang="cs">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${safeTitle}</title>
-    <style>
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body {
-            background: #0f172a;
-            color: #f8fafc;
-            font-family: Inter, system-ui, sans-serif;
-            min-height: 100vh;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            justify-content: center;
-            padding: 16px;
-            gap: 12px;
+            const doc = previewWindow.document;
+            doc.open();
+            doc.write('<!DOCTYPE html><html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title></title><style>html,body{margin:0;padding:0;width:100%;height:100%;background:#0b1120;display:flex;align-items:center;justify-content:center;overflow:hidden;}img{max-width:100vw;max-height:100vh;object-fit:contain;}</style></head><body></body></html>');
+            doc.close();
+            doc.title = cleanName;
+            const img = doc.createElement('img');
+            img.src = url;
+            img.alt = cleanName;
+            doc.body.appendChild(img);
         }
         .caption {
             font-size: 0.95rem;
@@ -1657,19 +1652,25 @@
 
         function previewVideo(url, name) {
             const cleanName = stripTimestampPrefix(name || 'video');
+            if (!isSafeMediaUrl(url)) {
+                alert('Neplatná nebo nebezpečná URL videa.');
+                return;
+            }
             const previewWindow = window.open('', '_blank');
             if (!previewWindow) {
                 alert('Prohlížeč zablokoval otevření nové karty. Povolte vyskakovací okna pro Blbovník.');
                 return;
             }
-            const safeTitle = escapeHtml(cleanName);
-            const safeUrl = escapeHtml(String(url || ''));
-            previewWindow.document.open();
-            previewWindow.document.write(`<!DOCTYPE html>
-<html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${safeTitle}</title><style>*{box-sizing:border-box}body{margin:0;min-height:100vh;background:#0f172a;color:#f8fafc;font-family:system-ui,sans-serif;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:16px;gap:14px}.caption{font-weight:600;text-align:center;overflow-wrap:anywhere}video{width:100%;max-width:1200px;max-height:88vh;background:#000;border-radius:8px}</style></head>
-<body><div class="caption">${safeTitle}</div><video src="${safeUrl}" controls autoplay playsinline preload="metadata"></video></body></html>`);
-            previewWindow.document.close();
+            const doc = previewWindow.document;
+            doc.open();
+            doc.write('<!DOCTYPE html><html lang="cs"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><title></title><style>html,body{margin:0;padding:0;width:100%;height:100%;background:#0b1120;display:flex;align-items:center;justify-content:center;overflow:hidden;}video{max-width:100vw;max-height:100vh;}</style></head><body></body></html>');
+            doc.close();
+            doc.title = cleanName;
+            const video = doc.createElement('video');
+            video.src = url;
+            video.controls = true;
+            video.autoplay = true;
+            doc.body.appendChild(video);
         }
 
         function getDueDateStatus(dueDateStr) {
@@ -2246,7 +2247,7 @@
 
         function toggleTask(id, completed) {
             if (isFirebaseActive) {
-                db.collection('tasks').doc(id).update({ completed });
+                db.collection('tasks').doc(id).update({ completed }).catch(err => { console.error('toggleTask error:', err); alert('Nepodařilo se uložit stav úkolu.'); });
             } else {
                 let t = localTasks.find(x => x.id === id);
                 if (t) t.completed = completed;
@@ -3602,21 +3603,41 @@
             let p = projects.find(x => x.id === currentProjectId);
             if (p) {
                 p.archived = !p.archived;
-                if (isFirebaseActive) db.collection('projects').doc(currentProjectId).update({ archived: p.archived });
+                if (isFirebaseActive) db.collection('projects').doc(currentProjectId).update({ archived: p.archived }).catch(err => { console.error('archive error:', err); alert('Nepodařilo se změnit archivaci projektu.'); });
                 selectProject(currentProjectId);
             }
         }
 
-        function deleteCurrentProject() {
-            let projects = isFirebaseActive ? firebaseProjects : localProjects;
-            let p = projects.find(x => x.id === currentProjectId);
+        async function deleteCurrentProject() {
+            const targetId = currentProjectId;
+            if (!targetId) return;
+            const projects = isFirebaseActive ? firebaseProjects : localProjects;
+            const p = projects.find(x => x.id === targetId);
             const name = p ? p.name : 'projekt';
 
             if (!confirm(`Smazat celý projekt "${name}" včetně všech podprojektů a dat?`)) return;
 
-            if (isFirebaseActive) db.collection('projects').doc(currentProjectId).delete();
-            else { localProjects = localProjects.filter(item => item.id !== currentProjectId); }
-            
+            if (isFirebaseActive) {
+                try {
+                    const collections = ['subprojects', 'tasks', 'folders', 'photos', 'files'];
+                    for (const col of collections) {
+                        const snap = await db.collection(col).where('projectId', '==', targetId).get();
+                        const batch = db.batch();
+                        snap.forEach(doc => batch.delete(doc.ref));
+                        if (!snap.empty) await batch.commit();
+                    }
+                    await db.collection('projects').doc(targetId).delete();
+                } catch (err) {
+                    console.error('deleteCurrentProject error:', err);
+                    alert('Chyba při mazání projektu: ' + (err && err.message ? err.message : err));
+                    return;
+                }
+            } else {
+                localProjects = localProjects.filter(item => item.id !== targetId);
+                localTasks = localTasks.filter(item => item.projectId !== targetId);
+                localFiles = localFiles.filter(item => item.projectId !== targetId);
+            }
+
             selectGlobalAllDeadlines();
             renderProjects();
         }
