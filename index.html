@@ -21,6 +21,7 @@
 
     <!-- Firebase Compatibility SDKs (App & Firestore) -->
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
 
     <!-- Highlight.js & Quill.js JS -->
@@ -987,6 +988,8 @@
             line-height: 1.4;
         }
         .pin-dots {
+            min-height: 16px;
+            flex-wrap: wrap;
             display: flex;
             justify-content: center;
             gap: 12px;
@@ -1056,14 +1059,9 @@
         <div class="pin-card">
             <div class="pin-icon"><i class="fa-solid fa-shield-halved" id="pin-lock-icon"></i></div>
             <div class="pin-title" id="pin-lock-title">Zámek Blbovníku</div>
-            <div class="pin-subtitle" id="pin-lock-subtitle">Zadejte 4místný PIN pro vstup do aplikace.</div>
+            <div class="pin-subtitle" id="pin-lock-subtitle">Zadejte PIN a potvrďte tlačítkem OK.</div>
 
-            <div class="pin-dots" id="pin-dots">
-                <span class="pin-dot"></span>
-                <span class="pin-dot"></span>
-                <span class="pin-dot"></span>
-                <span class="pin-dot"></span>
-            </div>
+            <div class="pin-dots" id="pin-dots"></div>
 
             <div class="pin-error" id="pin-error"></div>
 
@@ -1083,14 +1081,12 @@
             </div>
 
             <div class="pin-actions-row">
+                <button type="button" class="btn btn-primary" id="btn-pin-ok" style="justify-content: center;" onclick="submitPin()">OK</button>
                 <button type="button" class="btn btn-primary" id="btn-bio-unlock" style="display: none; justify-content: center;" onclick="unlockWithBiometrics()">
                     <i class="fa-solid fa-fingerprint"></i> Odemknout otiskem / biometrií
                 </button>
                 <button type="button" class="btn btn-secondary" id="btn-bio-enroll" style="display: none; justify-content: center;" onclick="enrollBiometrics()">
                     <i class="fa-solid fa-fingerprint"></i> Aktivovat biometrii na tomto zařízení
-                </button>
-                <button type="button" class="btn btn-secondary" id="btn-pin-reset-flow" style="display: none; justify-content: center; font-size: 0.8rem;" onclick="startPinChangeFlow()">
-                    <i class="fa-solid fa-key"></i> Změnit PIN
                 </button>
                 <div class="pin-bio-status" id="pin-bio-status"></div>
             </div>
@@ -1109,6 +1105,10 @@
             </div>
             <button class="btn-close-sidebar" onclick="closeSidebar()"><i class="fa-solid fa-xmark"></i></button>
         </div>
+
+        <button type="button" class="btn btn-secondary" style="justify-content: center;" onclick="openVault()">
+            <i class="fa-solid fa-key"></i> Hesla a účty
+        </button>
 
         <div class="project-section-title"><span>Přehled</span></div>
         <ul class="project-list" style="max-height: none;">
@@ -1362,6 +1362,13 @@
             </div>
         </div>
     </main>
+
+    <div id="vault-overlay" style="display: none; position: fixed; inset: 0; z-index: 500; flex-direction: column; background: #0f172a;">
+        <div style="padding: 10px; border-bottom: 1px solid var(--card-border);">
+            <button type="button" class="btn btn-secondary" onclick="closeVault()"><i class="fa-solid fa-arrow-left"></i> Zpět do Blbovníku</button>
+        </div>
+        <iframe id="vault-frame" title="Trezor" allow="clipboard-write" style="flex: 1; border: 0; width: 100%;"></iframe>
+    </div>
 
     <!-- Modaly -->
     <div class="modal" id="modal-project">
@@ -4184,7 +4191,7 @@
         }
 
         async function refreshAllData(showFeedback = false) {
-            if (!isFirebaseActive || !db) {
+            if (!isFirebaseActive || !db || !firebase.auth().currentUser) {
                 rerenderActiveView(true);
                 return;
             }
@@ -4283,14 +4290,20 @@
             });
         }
 
-        if (isFirebaseActive) {
-            db.collection('projects').onSnapshot(snap => {
+        let unsubscribers = [];
+        function stopSync() {
+            unsubscribers.forEach(off => off());
+            unsubscribers = [];
+        }
+        function startSync() {
+            if (unsubscribers.length) return;
+            unsubscribers.push(db.collection('projects').onSnapshot(snap => {
                 firebaseProjects = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_projects', firebaseProjects);
                 renderProjects();
-            });
+            }));
 
-            db.collection('subprojects').onSnapshot(snap => {
+            unsubscribers.push(db.collection('subprojects').onSnapshot(snap => {
                 firebaseSubprojects = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_subprojects', firebaseSubprojects);
                 if (currentProjectId && currentProjectId !== 'ALL_DEADLINES') renderSubprojects();
@@ -4304,29 +4317,29 @@
                     }
                     renderBreadcrumbs();
                 }
-            });
+            }));
 
-            db.collection('tasks').onSnapshot(snap => {
+            unsubscribers.push(db.collection('tasks').onSnapshot(snap => {
                 firebaseTasks = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_tasks', firebaseTasks);
                 if (currentSubprojectId && currentSubprojectId !== 'LIST') renderTasks();
                 if (currentSubprojectId === 'LIST') renderGlobalDeadlines();
                 if (currentProjectId === 'ALL_DEADLINES') renderGlobalAllDeadlinesView();
-            });
+            }));
 
-            db.collection('photos').onSnapshot(snap => {
+            unsubscribers.push(db.collection('photos').onSnapshot(snap => {
                 firebasePhotos = snap.docs.map(doc => ({ id: doc.id, isPhoto: true, ...doc.data() }));
                 safeSaveCache('cache_photos', firebasePhotos);
                 if (currentSubprojectId && currentSubprojectId !== 'LIST') renderPhotos();
-            });
+            }));
 
-            db.collection('folders').onSnapshot(snap => {
+            unsubscribers.push(db.collection('folders').onSnapshot(snap => {
                 firebaseFolders = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_folders', firebaseFolders);
                 if (currentSubprojectId && currentSubprojectId !== 'LIST') renderExplorer();
-            });
+            }));
 
-            db.collection('workDays').onSnapshot(snap => {
+            unsubscribers.push(db.collection('workDays').onSnapshot(snap => {
                 const nextSet = new Set();
                 snap.docs.forEach(doc => {
                     const data = doc.data() || {};
@@ -4339,9 +4352,9 @@
                 renderCalendars();
             }, err => {
                 console.warn('Chyba při načítání pracovních dnů z Firestore:', err);
-            });
+            }));
 
-            db.collection('vacationDays').onSnapshot(snap => {
+            unsubscribers.push(db.collection('vacationDays').onSnapshot(snap => {
                 const nextSet = new Set();
                 snap.docs.forEach(doc => {
                     const data = doc.data() || {};
@@ -4354,9 +4367,9 @@
                 renderCalendars();
             }, err => {
                 console.warn('Chyba při načítání dnů dovolené z Firestore:', err);
-            });
+            }));
 
-            db.collection('overtimeDays').onSnapshot(snap => {
+            unsubscribers.push(db.collection('overtimeDays').onSnapshot(snap => {
                 const nextSet = new Set();
                 snap.docs.forEach(doc => {
                     const data = doc.data() || {};
@@ -4369,18 +4382,20 @@
                 renderCalendars();
             }, err => {
                 console.warn('Chyba při načítání přesčasů z Firestore:', err);
-            });
+            }));
 
-            db.collection('files').onSnapshot(snap => {
+            unsubscribers.push(db.collection('files').onSnapshot(snap => {
                 firebaseFiles = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 if (currentSubprojectId && currentSubprojectId !== 'LIST') renderExplorer();
             }, err => {
                 console.error('Chyba při načítání souborů z Firestore:', err);
                 alert('Nepodařilo se načíst seznam souborů: ' + err.message);
-            });
+            }));
 
             refreshAllData(false);
+        }
 
+        if (isFirebaseActive) {
             document.addEventListener('visibilitychange', () => {
                 if (!document.hidden) {
                     refreshAllData(false);
@@ -4392,16 +4407,23 @@
             });
         }
     
-        // --- 4MÍSTNÝ PIN + BIOMETRIE (WebAuthn / Passkeys) ---
-        const PIN_STORAGE_KEY = 'blbovnik_pin_auth_v1';
+        // --- PŘIHLÁŠENÍ: SPOLEČNÝ PIN (Firebase Authentication) + BIOMETRIE ---
+        // Účet s tímto e-mailem se zakládá ručně ve Firebase konzoli. Jeho heslo = váš PIN.
+        const APP_EMAIL = 'ja@blbovnik.app';
         const BIO_STORAGE_KEY = 'blbovnik_webauthn_cred_v1';
-        const PIN_LOCKOUT_KEY = 'blbovnik_pin_lockout_v1';
+        const PIN_MIN = 6;
+        const PIN_MAX = 12;
+        const auth = firebase.auth();
 
         let pinBuffer = '';
-        let pinMode = 'unlock'; // 'setup1' | 'setup2' | 'unlock'
-        let pendingPinFirst = '';
         let isAppUnlocked = false;
-        let pinLockoutTimer = null;
+        let isSigningIn = false;
+
+        // Úklid po starém místním PINu
+        try {
+            localStorage.removeItem('blbovnik_pin_auth_v1');
+            localStorage.removeItem('blbovnik_pin_lockout_v1');
+        } catch (_) {}
 
         function bytesToBase64Url(bytes) {
             let bin = '';
@@ -4419,60 +4441,6 @@
             return out;
         }
 
-        async function hashPinWithSalt(pin, saltHex) {
-            const enc = new TextEncoder();
-            const data = enc.encode(`${saltHex}:${pin}`);
-            const digest = await crypto.subtle.digest('SHA-256', data);
-            return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('');
-        }
-
-        function getStoredPinRecord() {
-            try {
-                const raw = localStorage.getItem(PIN_STORAGE_KEY);
-                if (!raw) return null;
-                const parsed = JSON.parse(raw);
-                if (parsed && parsed.hash && parsed.salt) return parsed;
-            } catch (_) {}
-            return null;
-        }
-
-        function getLockoutState() {
-            try {
-                return JSON.parse(localStorage.getItem(PIN_LOCKOUT_KEY) || '{"fails":0,"until":0}');
-            } catch (_) {
-                return { fails: 0, until: 0 };
-            }
-        }
-
-        function setLockoutState(state) {
-            try { localStorage.setItem(PIN_LOCKOUT_KEY, JSON.stringify(state)); } catch (_) {}
-        }
-
-        function updatePinDots() {
-            const dots = document.querySelectorAll('#pin-dots .pin-dot');
-            dots.forEach((dot, idx) => {
-                if (idx < pinBuffer.length) dot.classList.add('filled');
-                else dot.classList.remove('filled');
-            });
-        }
-
-        function setPinError(msg) {
-            const el = document.getElementById('pin-error');
-            if (el) el.textContent = msg || '';
-        }
-
-        function pinClear() {
-            pinBuffer = '';
-            updatePinDots();
-            setPinError('');
-        }
-
-        function pinBackspace() {
-            pinBuffer = pinBuffer.slice(0, -1);
-            updatePinDots();
-            setPinError('');
-        }
-
         function isWebAuthnSupported() {
             return Boolean(window.PublicKeyCredential && navigator.credentials && typeof navigator.credentials.create === 'function' && typeof navigator.credentials.get === 'function');
         }
@@ -4488,222 +4456,135 @@
             }
         }
 
+        function updatePinDots() {
+            document.getElementById('pin-dots').innerHTML = '<span class="pin-dot filled"></span>'.repeat(pinBuffer.length);
+        }
+
+        function setPinError(msg) {
+            const el = document.getElementById('pin-error');
+            if (el) el.textContent = msg || '';
+        }
+
+        function pinClear() { pinBuffer = ''; updatePinDots(); setPinError(''); }
+        function pinBackspace() { pinBuffer = pinBuffer.slice(0, -1); updatePinDots(); setPinError(''); }
+
+        function pinPressDigit(digit) {
+            if (isSigningIn || pinBuffer.length >= PIN_MAX) return;
+            pinBuffer += String(digit);
+            updatePinDots();
+            setPinError('');
+        }
+
+        async function submitPin() {
+            if (isSigningIn) return;
+            if (pinBuffer.length < PIN_MIN) {
+                setPinError(`PIN má alespoň ${PIN_MIN} číslic.`);
+                return;
+            }
+            const entered = pinBuffer;
+            pinClear();
+            isSigningIn = true;
+            setPinError('Ověřuji…');
+            try {
+                await auth.signInWithEmailAndPassword(APP_EMAIL, entered);
+                unlockAppScreen();
+            } catch (err) {
+                if (err.code === 'auth/too-many-requests') setPinError('Příliš mnoho pokusů. Zkuste to později.');
+                else if (err.code === 'auth/network-request-failed') setPinError('Bez připojení k internetu nelze PIN ověřit.');
+                else if (['auth/invalid-credential', 'auth/wrong-password', 'auth/invalid-login-credentials'].includes(err.code)) setPinError('Nesprávný PIN.');
+                else setPinError('Přihlášení selhalo: ' + err.code);
+            } finally {
+                isSigningIn = false;
+            }
+        }
+
+        // Ovládání z klávesnice na PC
+        document.addEventListener('keydown', (e) => {
+            if (isAppUnlocked) return;
+            if (/^\d$/.test(e.key)) pinPressDigit(e.key);
+            else if (e.key === 'Backspace') pinBackspace();
+            else if (e.key === 'Enter') { e.preventDefault(); submitPin(); }
+        });
+
         async function refreshBiometricUI() {
             const unlockBtn = document.getElementById('btn-bio-unlock');
             const enrollBtn = document.getElementById('btn-bio-enroll');
             const statusEl = document.getElementById('pin-bio-status');
-            if (!unlockBtn || !enrollBtn || !statusEl) return;
-
-            unlockBtn.style.display = 'none';
+            const ready = isWebAuthnSupported() && auth.currentUser && getStoredBioCred();
             enrollBtn.style.display = 'none';
-
-            if (!isWebAuthnSupported()) {
-                statusEl.textContent = 'Biometrie není v tomto prohlížeči podporována (použijte 4místný PIN).';
-                return;
-            }
-
-            let platformAvailable = false;
-            try {
-                if (typeof PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable === 'function') {
-                    platformAvailable = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
-                }
-            } catch (_) {}
-
-            const cred = getStoredBioCred();
-            const hasPin = Boolean(getStoredPinRecord());
-
-            if (cred && pinMode === 'unlock') {
-                unlockBtn.style.display = 'inline-flex';
-                statusEl.textContent = 'Můžete odemknout otiskem prstu / biometrií nebo PINem.';
-            } else if (hasPin && platformAvailable) {
-                enrollBtn.style.display = 'inline-flex';
-                statusEl.textContent = 'Po zadání PINu můžete aktivovat otisk prstu / Face ID.';
-            } else if (!platformAvailable) {
-                statusEl.textContent = 'Zařízení nenabízí vestavěnou biometrii – použijte PIN.';
-            } else {
-                statusEl.textContent = '';
-            }
+            unlockBtn.style.display = ready ? 'inline-flex' : 'none';
+            statusEl.textContent = ready
+                ? 'Můžete odemknout biometrií nebo PINem.'
+                : 'Biometrii zapnete po přihlášení tlačítkem PIN nahoře.';
         }
 
-        function showPinOverlay(mode = 'unlock', customSubtitle = '') {
-            pinMode = mode;
-            pinBuffer = '';
-            updatePinDots();
-            setPinError('');
+        function openVault() {
+            closeSidebar();
+            document.getElementById('vault-frame').src = './trezor.html';
+            document.getElementById('vault-overlay').style.display = 'flex';
+        }
 
-            const overlay = document.getElementById('pin-lock-overlay');
-            const titleEl = document.getElementById('pin-lock-title');
-            const subEl = document.getElementById('pin-lock-subtitle');
-            const resetBtn = document.getElementById('btn-pin-reset-flow');
+        function closeVault() {
+            // Vyprázdněním rámce se trezor zahodí z paměti, tedy zamkne.
+            document.getElementById('vault-frame').src = 'about:blank';
+            document.getElementById('vault-overlay').style.display = 'none';
+        }
 
-            if (mode === 'setup1') {
-                titleEl.textContent = 'Nastavte 4místný PIN';
-                subEl.textContent = customSubtitle || 'Zvolte 4 číslice pro zámek obrazovky Blbovníku.';
-                if (resetBtn) resetBtn.style.display = 'none';
-            } else if (mode === 'setup2') {
-                titleEl.textContent = 'Potvrďte PIN';
-                subEl.textContent = customSubtitle || 'Zadejte stejný 4místný PIN znovu.';
-                if (resetBtn) resetBtn.style.display = 'none';
-            } else {
-                titleEl.textContent = 'Zámek Blbovníku';
-                subEl.textContent = customSubtitle || 'Zadejte 4místný PIN pro vstup do aplikace.';
-                if (resetBtn) resetBtn.style.display = 'inline-flex';
-            }
-
-            overlay.classList.remove('unlocked');
+        function showPinOverlay() {
+            closeVault();
+            isAppUnlocked = false;
+            pinClear();
+            document.getElementById('pin-lock-overlay').classList.remove('unlocked');
             refreshBiometricUI();
-            checkPinLockoutTick();
-        }
-
-        function checkPinLockoutTick() {
-            const state = getLockoutState();
-            const now = Date.now();
-            const keys = document.querySelectorAll('#pin-keypad .pin-key');
-            if (state.until && now < state.until) {
-                const sec = Math.ceil((state.until - now) / 1000);
-                keys.forEach(k => k.disabled = true);
-                setPinError(`Příliš mnoho pokusů. Zkuste to za ${sec} s.`);
-                if (!pinLockoutTimer) {
-                    pinLockoutTimer = setInterval(() => {
-                        const s = getLockoutState();
-                        if (Date.now() >= s.until) {
-                            clearInterval(pinLockoutTimer);
-                            pinLockoutTimer = null;
-                            keys.forEach(k => k.disabled = false);
-                            setPinError('');
-                        } else {
-                            const rem = Math.ceil((s.until - Date.now()) / 1000);
-                            setPinError(`Příliš mnoho pokusů. Zkuste to za ${rem} s.`);
-                        }
-                    }, 500);
-                }
-            } else {
-                keys.forEach(k => k.disabled = false);
-            }
         }
 
         function unlockAppScreen() {
             isAppUnlocked = true;
-            setLockoutState({ fails: 0, until: 0 });
-            const overlay = document.getElementById('pin-lock-overlay');
-            if (overlay) overlay.classList.add('unlocked');
-            pinBuffer = '';
-            updatePinDots();
-            setPinError('');
+            document.getElementById('pin-lock-overlay').classList.add('unlocked');
+            pinClear();
         }
 
-        function lockAppScreen() {
-            const rec = getStoredPinRecord();
-            if (!rec) {
-                showPinOverlay('setup1');
-                return;
-            }
-            isAppUnlocked = false;
-            showPinOverlay('unlock');
-        }
+        function lockAppScreen() { showPinOverlay(); }
 
-        function startPinChangeFlow() {
-            const rec = getStoredPinRecord();
-            if (!rec) {
-                showPinOverlay('setup1');
-                return;
+        async function startPinChangeFlow() {
+            const user = auth.currentUser;
+            if (!user) return;
+            const oldPin = prompt('Stávající PIN:');
+            if (oldPin === null) return;
+            const newPin = prompt(`Nový PIN (${PIN_MIN}–${PIN_MAX} číslic):`);
+            if (newPin === null) return;
+            if (!new RegExp(`^\\d{${PIN_MIN},${PIN_MAX}}$`).test(newPin)) { alert('Neplatný formát PINu.'); return; }
+            if (prompt('Nový PIN znovu:') !== newPin) { alert('PINy se neshodují.'); return; }
+            try {
+                await user.reauthenticateWithCredential(firebase.auth.EmailAuthProvider.credential(APP_EMAIL, oldPin));
+                await user.updatePassword(newPin);
+                alert('PIN byl změněn pro všechna zařízení.');
+            } catch (err) {
+                alert('PIN se nepodařilo změnit: ' + err.code);
             }
-            const currentPin = prompt('Zadejte stávající 4místný PIN pro změnu:');
-            if (currentPin === null) return;
-            hashPinWithSalt(currentPin.trim(), rec.salt).then(hash => {
-                if (hash !== rec.hash) {
-                    setPinError('Stávající PIN není správný.');
-                    return;
-                }
-                pendingPinFirst = '';
-                showPinOverlay('setup1', 'Zadejte nový 4místný PIN.');
-            });
         }
 
         function openPinSettingsModal() {
-            const rec = getStoredPinRecord();
             const cred = getStoredBioCred();
-            const msg = [
-                rec ? 'PIN je nastaven.' : 'PIN ještě není nastaven.',
+            const choice = prompt([
                 cred ? 'Biometrie na tomto zařízení: aktivní.' : 'Biometrie na tomto zařízení: neaktivní.',
                 '',
-                '1 = Změnit / nastavit PIN',
+                '1 = Změnit PIN (platí pro všechna zařízení)',
                 '2 = Aktivovat / obnovit biometrii',
                 '3 = Zrušit biometrii',
+                '4 = Odhlásit toto zařízení',
                 '0 = Zavřít'
-            ].join('\n');
-            const choice = prompt(msg, '1');
-            if (choice === '1') {
-                if (!rec) showPinOverlay('setup1');
-                else startPinChangeFlow();
-            } else if (choice === '2') {
-                enrollBiometrics();
-            } else if (choice === '3') {
+            ].join('\n'), '0');
+            if (choice === '1') startPinChangeFlow();
+            else if (choice === '2') enrollBiometrics();
+            else if (choice === '3') {
                 localStorage.removeItem(BIO_STORAGE_KEY);
                 alert('Biometrie byla zrušena.');
-                refreshBiometricUI();
-            }
-        }
-
-        async function pinPressDigit(digit) {
-            const state = getLockoutState();
-            if (state.until && Date.now() < state.until) {
-                checkPinLockoutTick();
-                return;
-            }
-            if (pinBuffer.length >= 4) return;
-            pinBuffer += String(digit);
-            updatePinDots();
-            setPinError('');
-
-            if (pinBuffer.length < 4) return;
-
-            const entered = pinBuffer;
-            pinBuffer = '';
-
-            if (pinMode === 'setup1') {
-                pendingPinFirst = entered;
-                showPinOverlay('setup2', 'Zadejte stejný 4místný PIN pro potvrzení.');
-                return;
-            }
-
-            if (pinMode === 'setup2') {
-                if (entered !== pendingPinFirst) {
-                    pendingPinFirst = '';
-                    showPinOverlay('setup1', 'PINy se neshodují. Zkuste to znovu.');
-                    setPinError('PINy se neshodují.');
-                    return;
-                }
-                const saltBytes = crypto.getRandomValues(new Uint8Array(16));
-                const saltHex = Array.from(saltBytes).map(b => b.toString(16).padStart(2, '0')).join('');
-                const hash = await hashPinWithSalt(entered, saltHex);
-                localStorage.setItem(PIN_STORAGE_KEY, JSON.stringify({ salt: saltHex, hash }));
-                pendingPinFirst = '';
-                unlockAppScreen();
-                alert('4místný PIN byl uložen. V sekci PIN si můžete aktivovat i biometrii.');
-                return;
-            }
-
-            const rec = getStoredPinRecord();
-            if (!rec) {
-                showPinOverlay('setup1');
-                return;
-            }
-            const hash = await hashPinWithSalt(entered, rec.salt);
-            if (hash === rec.hash) {
-                unlockAppScreen();
-            } else {
-                const nextFails = (state.fails || 0) + 1;
-                if (nextFails >= 5) {
-                    const cooldownMs = Math.min(300000, 15000 * Math.pow(2, nextFails - 5));
-                    setLockoutState({ fails: nextFails, until: Date.now() + cooldownMs });
-                    updatePinDots();
-                    checkPinLockoutTick();
-                } else {
-                    setLockoutState({ fails: nextFails, until: 0 });
-                    updatePinDots();
-                    setPinError(`Nesprávný PIN (${nextFails}/5).`);
-                }
+            } else if (choice === '4') {
+                auth.signOut().then(() => {
+                    Object.keys(localStorage).filter(k => k.startsWith('cache_')).forEach(k => localStorage.removeItem(k));
+                    location.reload();
+                });
             }
         }
 
@@ -4712,9 +4593,8 @@
                 alert('Biometrie není v tomto prohlížeči podporována.');
                 return;
             }
-            if (!getStoredPinRecord()) {
-                alert('Nejprve nastavte 4místný PIN.');
-                showPinOverlay('setup1');
+            if (!auth.currentUser) {
+                alert('Nejprve se přihlaste PINem.');
                 return;
             }
             try {
@@ -4753,7 +4633,7 @@
         }
 
         async function unlockWithBiometrics() {
-            if (!isWebAuthnSupported()) return;
+            if (!isWebAuthnSupported() || !auth.currentUser) return;
             const stored = getStoredBioCred();
             if (!stored || !stored.rawId) {
                 setPinError('Biometrie není na tomto zařízení nastavena.');
@@ -4781,19 +4661,21 @@
             }
         }
 
-        (function initPinLockOnStart() {
-            const rec = getStoredPinRecord();
-            if (!rec) {
-                showPinOverlay('setup1');
-            } else {
-                showPinOverlay('unlock');
-                if (getStoredBioCred() && isWebAuthnSupported()) {
-                    setTimeout(() => {
-                        if (!isAppUnlocked) unlockWithBiometrics();
-                    }, 250);
+        showPinOverlay();
+        let bioOffered = false;
+        auth.onAuthStateChanged(user => {
+            if (user) {
+                startSync();
+                refreshBiometricUI();
+                if (!bioOffered && !isAppUnlocked && !isSigningIn && getStoredBioCred() && isWebAuthnSupported()) {
+                    unlockWithBiometrics();
                 }
+            } else {
+                stopSync();
+                showPinOverlay();
             }
-        })();
+            bioOffered = true;
+        });
 
     </script>
 </body>
