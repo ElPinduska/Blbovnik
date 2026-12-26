@@ -885,6 +885,10 @@
             color: var(--text-secondary);
         }
 
+        /* Položky v bočním menu se nesmí stlačovat; když se nevejdou, menu se posouvá */
+        .sidebar { overflow-y: auto; }
+        .sidebar > * { flex-shrink: 0; }
+
         @media (max-width: 768px) {
             .sidebar { position: fixed; left: -290px; top: 0; bottom: 0; width: 290px; box-shadow: 4px 0 15px rgba(0,0,0,0.5); }
             .sidebar.open { transform: translateX(290px); }
