@@ -10,7 +10,9 @@ jobs:
       - name: Check high-priority Firestore tasks due up to 3 days ahead (including overdue) and notify via ntfy
         env:
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
-          FIREBASE_API_KEY: ${{ secrets.FIREBASE_API_KEY }}
+          FIREBASE_API_KEY: AIzaSyDFFT0K25p_NkrwjKz5tbLzCsV537Fp2RQ # veřejný klíč, je i v index.html
+          BOT_EMAIL: upozorneni@blbovnik.app
+          BOT_PASSWORD: ${{ secrets.FIREBASE_BOT_PASSWORD }}
           FIREBASE_PROJECT_ID: blbovnik
           DAYS_BEFORE: "3"
           REQUIRED_PRIORITY: "p1"
@@ -27,13 +29,27 @@ jobs:
             process.exit(1);
           }
 
+          let idToken = "";
+
+          async function signIn() {
+            if (!process.env.BOT_PASSWORD) throw new Error("Chybí secret FIREBASE_BOT_PASSWORD.");
+            const res = await fetch(`https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(apiKey)}`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ email: process.env.BOT_EMAIL, password: process.env.BOT_PASSWORD, returnSecureToken: true })
+            });
+            const data = await res.json();
+            if (!res.ok) throw new Error(`Přihlášení do Firebase selhalo: ${data.error && data.error.message}`);
+            idToken = data.idToken;
+          }
+
           function sleep(ms) {
             return new Promise(resolve => setTimeout(resolve, ms));
           }
 
           async function fetchWithRetry(url, label, maxAttempts = 5) {
             for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-              const res = await fetch(url);
+              const res = await fetch(url, { headers: { Authorization: `Bearer ${idToken}` } });
               if (res.ok) {
                 return await res.json();
               }
@@ -86,6 +102,7 @@ jobs:
           }
 
           async function run() {
+            await signIn();
             const todayUtc = getTodayPartsInPrague();
             const cutoffUtc = new Date(todayUtc.getTime() + daysBefore * 86400000);
             const cutoffDateStr = formatDateYYYYMMDD(cutoffUtc);
