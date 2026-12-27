@@ -889,6 +889,10 @@
         .sidebar { overflow-y: auto; }
         .sidebar > * { flex-shrink: 0; }
 
+        @media (min-width: 769px) {
+            body { height: 100vh; overflow: hidden; }
+        }
+
         @media (max-width: 768px) {
             .sidebar { position: fixed; left: -290px; top: 0; bottom: 0; width: 290px; box-shadow: 4px 0 15px rgba(0,0,0,0.5); }
             .sidebar.open { transform: translateX(290px); }
@@ -1256,6 +1260,10 @@
                             <i class="fa-solid fa-floppy-disk"></i> Uložit návody
                         </button>
                     </div>
+                    <div id="doc-draft-note" style="display: none; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; color: #fde68a; font-size: 0.85rem;">
+                        <span><i class="fa-solid fa-triangle-exclamation"></i> Neuložené změny (zatím jen v tomto zařízení)</span>
+                        <button type="button" class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="discardDraft()">Zahodit</button>
+                    </div>
                     <div class="editor-container-wrapper">
                         <div id="editor"></div>
                     </div>
@@ -1589,6 +1597,73 @@
             modules: { syntax: true, toolbar: [['bold', 'italic', 'underline'], [{ 'list': 'ordered'}, { 'list': 'bullet' }], ['code-block'], ['clean']] }
         });
 
+        // --- NEULOŽENÉ NÁVODY: koncept zůstává v zařízení, dokud se neuloží ---
+        const DRAFT_PREFIX = 'draft_doc_';
+        const draftMemory = new Map();
+        const savingDocs = new Set();
+        let docSubId = null;   // podprojekt, jehož text je právě v editoru
+        let docBase = '';      // uložená verze tohoto textu
+
+        // Pro porovnání textů: bez zvýraznění kódu a kurzoru editoru, formátování zůstává.
+        function normalizeDoc(html) {
+            const box = document.createElement('template');
+            box.innerHTML = String(html || '');
+            box.content.querySelectorAll('.ql-cursor').forEach(el => el.remove());
+            box.content.querySelectorAll('span:not([style]):not([class*="ql-"])').forEach(el => el.replaceWith(...el.childNodes));
+            return box.innerHTML.replace(/\uFEFF/g, '').replace(/^<p><br><\/p>$/, '');
+        }
+
+        function getDraft(id) {
+            if (draftMemory.has(id)) return draftMemory.get(id);
+            try { return localStorage.getItem(DRAFT_PREFIX + id); } catch (_) { return null; }
+        }
+        function setDraft(id, html) {
+            draftMemory.set(id, html);
+            try { localStorage.setItem(DRAFT_PREFIX + id, html); }
+            catch (_) { try { localStorage.removeItem(DRAFT_PREFIX + id); } catch (e) {} }
+        }
+        function removeDraft(id) {
+            draftMemory.delete(id);
+            try { localStorage.removeItem(DRAFT_PREFIX + id); } catch (_) {}
+        }
+        function updateDraftNote() {
+            const note = document.getElementById('doc-draft-note');
+            note.style.display = docSubId && getDraft(docSubId) !== null ? 'flex' : 'none';
+        }
+        function setEditorHtml(html) {
+            quill.root.innerHTML = html;
+            quill.update('silent');
+        }
+        function showDocument(sub) {
+            quill.update(); // nejdřív zpracovat, co bylo právě dopsáno
+            const saved = sub.docContent || '';
+            const draft = getDraft(sub.id);
+            const switching = docSubId !== sub.id;
+            docSubId = sub.id;
+            if (switching) {
+                setEditorHtml(draft !== null ? draft : saved);
+                docBase = normalizeDoc(draft !== null ? saved : quill.root.innerHTML);
+            } else if (draft === null && !savingDocs.has(sub.id) && !quill.hasFocus()) {
+                if (normalizeDoc(quill.root.innerHTML) !== normalizeDoc(saved)) setEditorHtml(saved);
+                docBase = normalizeDoc(quill.root.innerHTML);
+            }
+            updateDraftNote();
+        }
+        function discardDraft() {
+            if (!docSubId || !confirm('Zahodit neuložené změny?')) return;
+            const sub = (isFirebaseActive ? firebaseSubprojects : localSubprojects).find(s => s.id === docSubId);
+            removeDraft(docSubId);
+            setEditorHtml(sub ? sub.docContent || '' : '');
+            docBase = normalizeDoc(quill.root.innerHTML);
+            updateDraftNote();
+        }
+        quill.on('text-change', (delta, oldDelta, source) => {
+            if (source !== 'user' || !docSubId) return;
+            if (normalizeDoc(quill.root.innerHTML) === docBase) removeDraft(docSubId);
+            else setDraft(docSubId, quill.root.innerHTML);
+            updateDraftNote();
+        });
+
         let currentProjectId = 'ALL_DEADLINES';
         let currentSubprojectId = null;
         let currentFolderId = 'root';
@@ -1693,8 +1768,9 @@
             const formattedDate = due.toLocaleDateString('cs-CZ');
 
             if (diffDays < 0) return { status: 'red', text: `Prošlé (${formattedDate})`, diff: diffDays };
-            if (diffDays <= 7) return { status: 'orange', text: `Za ${diffDays === 0 ? 'dnes' : diffDays + ' dny'} (${formattedDate})`, diff: diffDays };
-            if (diffDays <= 14) return { status: 'yellow', text: `Za ${diffDays} dní (${formattedDate})`, diff: diffDays };
+            const when = diffDays === 0 ? 'Dnes' : diffDays === 1 ? 'Zítra' : diffDays < 5 ? `Za ${diffDays} dny` : `Za ${diffDays} dní`;
+            if (diffDays <= 7) return { status: 'orange', text: `${when} (${formattedDate})`, diff: diffDays };
+            if (diffDays <= 14) return { status: 'yellow', text: `${when} (${formattedDate})`, diff: diffDays };
             return { status: '', text: formattedDate, diff: diffDays };
         }
 
@@ -1991,7 +2067,8 @@
                 
                 const pathHtml = item.projId && item.subId 
                     ? `<a class="deadline-path-link" onclick="jumpToTaskLocation('${item.projId}', '${item.subId}')"><i class="fa-solid fa-folder-open"></i> ${escapeHtml(item.projName)} / ${escapeHtml(item.subName)}</a>`
-                    : `<i class="fa-solid fa-folder-open"></i> ${escapeHtml(item.projName)} / ${escapeHtml(item.subName)}`;
+                    : `<i class="fa-solid fa-folder-open"></i> ${escapeHtml(item.projName)} / ${escapeHtml(item.subName)}`
+                        + (projects.length && subs.length ? ` · <a class="deadline-path-link" onclick="deleteTask('${item.task.id}')">Smazat úkol</a>` : '');
 
                 div.innerHTML = `
                     <div>
@@ -2163,12 +2240,7 @@
             let sub = subs.find(s => s.id === subId);
             if (sub) {
                 document.getElementById('active-subproject-breadcrumb-name').innerText = sub.name;
-                if (!preserveEditorIfFocused || !quill.hasFocus()) {
-                    const nextDoc = sub.docContent || '';
-                    if (quill.root.innerHTML !== nextDoc) {
-                        quill.root.innerHTML = nextDoc;
-                    }
-                }
+                showDocument(sub);
             }
             renderTasks();
             renderPhotos();
@@ -2266,20 +2338,41 @@
         }
 
         function saveSubprojectDocumentation() {
-            if (!currentSubprojectId) return;
+            const id = currentSubprojectId;
+            if (!id || id !== docSubId) return;
+            quill.update();
             const htmlContent = quill.root.innerHTML;
-            if (isFirebaseActive) {
-                db.collection('subprojects').doc(currentSubprojectId).update({ docContent: htmlContent }).then(() => {
-                    const sub = firebaseSubprojects.find(s => s.id === currentSubprojectId);
-                    if (sub) sub.docContent = htmlContent;
-                    safeSaveCache('cache_subprojects', firebaseSubprojects);
-                    alert('Návody uloženy!');
-                });
-            } else {
-                let sub = localSubprojects.find(s => s.id === currentSubprojectId);
+            const done = () => {
+                const draft = getDraft(id);
+                if (draft === null || draft === htmlContent) removeDraft(id);
+                if (docSubId === id) docBase = normalizeDoc(htmlContent);
+                updateDraftNote();
+            };
+            if (!isFirebaseActive) {
+                const sub = localSubprojects.find(s => s.id === id);
                 if (sub) sub.docContent = htmlContent;
+                done();
                 alert('Návody uloženy lokálně!');
+                return;
             }
+            setDraft(id, htmlContent); // pojistka, kdyby zápis neprošel
+            updateDraftNote();
+            if (!navigator.onLine) {
+                alert('Jste offline. Změny zůstávají v tomto zařízení, uložte je po připojení.');
+                return;
+            }
+            savingDocs.add(id);
+            db.collection('subprojects').doc(id).update({ docContent: htmlContent }).then(() => {
+                savingDocs.delete(id);
+                const sub = firebaseSubprojects.find(s => s.id === id);
+                if (sub) sub.docContent = htmlContent;
+                safeSaveCache('cache_subprojects', firebaseSubprojects);
+                done();
+                alert('Návody uloženy!');
+            }).catch(err => {
+                savingDocs.delete(id);
+                alert('Návody se nepodařilo uložit, text zůstává v editoru: ' + err.message);
+            });
         }
 
         function formatBytes(bytes) {
@@ -2894,10 +2987,13 @@
                 if (files.length > 1 && uploadedCount > 0) {
                     alert(`Úspěšně nahráno ${uploadedCount} z ${files.length} fotek.${failedCount ? ` Neúspěšných: ${failedCount}.` : ''}`);
                 }
+            } catch (err) {
+                console.error('Chyba při nahrávání fotky:', err);
+                alert(err && err.message ? err.message : 'Fotku se nepodařilo nahrát.');
             } finally {
                 input.value = '';
                 setUploadProgressUI({
-                    visible: true,
+                    visible: uploadedCount > 0,
                     modeText: 'Hotovo',
                     fileName: uploadedCount === 1 ? 'Fotografie nahrána' : `Nahráno ${uploadedCount} z ${files.length} fotek`,
                     percent: 100,
@@ -2913,7 +3009,8 @@
             const grid = document.getElementById('photo-grid');
             if (!grid) return;
             grid.innerHTML = '';
-            const allPhotos = [...(isFirebaseActive ? firebasePhotos : []), ...localFiles].filter(f => f.isPhoto && f.subprojectId === currentSubprojectId && (f.folderId || 'root') === currentFolderId);
+            const parents = folderParents();
+            const allPhotos = [...(isFirebaseActive ? firebasePhotos : []), ...localFiles].filter(f => f.isPhoto && f.subprojectId === currentSubprojectId && shownFolderId(f, parents) === currentFolderId);
 
             if (allPhotos.length === 0) {
                 grid.innerHTML = '<p style="color: var(--text-secondary); grid-column: 1/-1;">Zatím žádné fotky ani videa v této složce.</p>';
@@ -2929,9 +3026,11 @@
                 const cleanName = stripTimestampPrefix(p.name || (p.isVideo ? 'video' : 'fotka'));
                 const safeName = escapeHtml(cleanName);
                 const safeUrl = escapeHtml(String(mediaUrl || ''));
+                const urlArg = jsArg(mediaUrl);
+                const nameArg = jsArg(cleanName);
                 const mediaMarkup = p.isVideo
                     ? `<video src="${safeUrl}" controls playsinline preload="metadata" title="${safeName}"></video>`
-                    : `<img src="${safeUrl}" alt="${safeName}" onclick="previewPhoto('${safeUrl}', '${safeName}')">`;
+                    : `<img src="${safeUrl}" alt="${safeName}" onclick="previewPhoto(${urlArg}, ${nameArg})">`;
 
                 card.innerHTML = `
                     ${mediaMarkup}
@@ -2941,11 +3040,11 @@
                             ${sizeTag}
                         </div>
                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-top: 4px;">
-                            ${p.isVideo ? `<button class="btn btn-primary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="previewVideo('${safeUrl}', '${safeName}')" title="Přehrát video"><i class="fa-solid fa-play"></i></button>` : ''}
-                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="downloadCleanFile('${safeUrl}', '${safeName}')" title="Stáhnout"><i class="fa-solid fa-download"></i></button>
+                            ${p.isVideo ? `<button class="btn btn-primary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="previewVideo(${urlArg}, ${nameArg})" title="Přehrát video"><i class="fa-solid fa-play"></i></button>` : ''}
+                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="downloadCleanFile(${urlArg}, ${nameArg})" title="Stáhnout"><i class="fa-solid fa-download"></i></button>
                             <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="renamePhoto('${p.id}')" title="Přejmenovat"><i class="fa-solid fa-pen"></i></button>
-                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="openMoveModal('${p.id}', 'photo', '${safeName}')" title="Přesunout"><i class="fa-solid fa-folder-tree"></i></button>
-                            <button class="btn-icon" style="color: var(--danger-color); padding: 2px 4px;" onclick="deletePhoto('${p.id}', '${safeName}')" title="Smazat"><i class="fa-solid fa-trash"></i></button>
+                            <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="openMoveModal('${p.id}', 'photo', ${nameArg})" title="Přesunout"><i class="fa-solid fa-folder-tree"></i></button>
+                            <button class="btn-icon" style="color: var(--danger-color); padding: 2px 4px;" onclick="deletePhoto('${p.id}', ${nameArg})" title="Smazat"><i class="fa-solid fa-trash"></i></button>
                         </div>
                     </div>
                 `;
@@ -2996,10 +3095,8 @@
 
         function deletePhoto(id, name) {
             const item = [...firebasePhotos, ...localFiles].find(f => f.id === id);
-            if (!confirm(`${item && item.isVideo ? 'Smazat video' : 'Smazat fotku'} "${name}"?`)) return;
-            localFiles = localFiles.filter(f => f.id !== id);
-            renderPhotos();
-            if (isFirebaseActive) db.collection('photos').doc(id).delete();
+            if (!confirm(`${item && item.isVideo ? 'Smazat video' : 'Smazat fotku'} "${name}"? Smaže se i z GitHubu.`)) return;
+            deleteMediaItem('photos', id, name);
         }
 
         function createFolder() {
@@ -3013,6 +3110,27 @@
                 renderExplorer();
             }
         }
+
+        // Rodič každé složky; chybějící rodič nebo zacyklení se zobrazí v kořeni, takže se nic neztratí.
+        function folderParents() {
+            const all = (isFirebaseActive ? firebaseFolders : localFolders).filter(f => f.subprojectId === currentSubprojectId);
+            const parents = new Map(all.map(f => [f.id, f.parentId || 'root']));
+            parents.forEach((parent, id) => { if (parent !== 'root' && !parents.has(parent)) parents.set(id, 'root'); });
+            parents.forEach((_, id) => {
+                const seen = new Set([id]);
+                let cur = id;
+                while (parents.get(cur) !== 'root') {
+                    const next = parents.get(cur);
+                    if (seen.has(next)) { parents.set(cur, 'root'); break; }
+                    seen.add(next);
+                    cur = next;
+                }
+            });
+            return parents;
+        }
+
+        const shownFolderId = (item, parents) => parents.has(item.folderId) ? item.folderId : 'root';
+        const jsArg = value => escapeHtml(JSON.stringify(String(value || '')));
 
         function renderExplorer() {
             renderBreadcrumbs();
@@ -3031,6 +3149,7 @@
         function buildCurrentFolderTrail() {
             const folders = isFirebaseActive ? firebaseFolders : localFolders;
             const subFolders = folders.filter(f => f.subprojectId === currentSubprojectId);
+            const parents = folderParents();
             const trail = [];
             const visited = new Set();
             let cursorId = currentFolderId;
@@ -3040,7 +3159,7 @@
                 const folder = subFolders.find(f => f.id === cursorId);
                 if (!folder) break;
                 trail.unshift(folder);
-                cursorId = folder.parentId || 'root';
+                cursorId = parents.get(folder.id);
             }
 
             return trail;
@@ -3091,7 +3210,8 @@
             if (!grid) return;
             grid.innerHTML = '';
             const folders = isFirebaseActive ? firebaseFolders : localFolders;
-            const sub = folders.filter(f => f.subprojectId === currentSubprojectId && (f.parentId || 'root') === currentFolderId);
+            const parents = folderParents();
+            const sub = folders.filter(f => f.subprojectId === currentSubprojectId && parents.get(f.id) === currentFolderId);
             grid.style.display = sub.length ? 'grid' : 'none';
 
             sub.forEach(f => {
@@ -3101,24 +3221,32 @@
                 card.innerHTML = `
                     <div class="folder-info"><i class="fa-solid fa-folder"></i><span>${escapeHtml(f.name || '')}</span></div>
                     <div style="display: flex; gap: 4px;">
-                        <button class="btn-icon" title="Přesunout složku" onclick="event.stopPropagation(); openMoveModal('${f.id}', 'folder', '${escapeHtml(f.name || '')}')"><i class="fa-solid fa-folder-tree"></i></button>
-                        <button class="btn-icon" style="color: var(--danger-color);" title="Smazat" onclick="event.stopPropagation(); deleteFolder('${f.id}', '${escapeHtml(f.name || '')}')"><i class="fa-solid fa-trash"></i></button>
+                        <button class="btn-icon" title="Přesunout složku" onclick="event.stopPropagation(); openMoveModal('${f.id}', 'folder', ${jsArg(f.name)})"><i class="fa-solid fa-folder-tree"></i></button>
+                        <button class="btn-icon" style="color: var(--danger-color);" title="Smazat" onclick="event.stopPropagation(); deleteFolder('${f.id}', ${jsArg(f.name)})"><i class="fa-solid fa-trash"></i></button>
                     </div>
                 `;
                 grid.appendChild(card);
             });
         }
 
-        function deleteFolder(id, name) {
-            if (!confirm(`Smazat složku "${name}"?`)) return;
-            if (currentFolderId === id) {
-                currentFolderId = 'root';
-            }
-            if (isFirebaseActive) db.collection('folders').doc(id).delete();
-            else {
+        async function deleteFolder(id, name) {
+            if (!confirm(`Smazat složku "${name}"? Její obsah se přesune o úroveň výš.`)) return;
+            const target = folderParents().get(id) || 'root';
+            if (currentFolderId === id) currentFolderId = target;
+            if (!isFirebaseActive) {
+                localFolders.forEach(f => { if (f.parentId === id) f.parentId = target; });
+                localFiles.forEach(f => { if (f.folderId === id) f.folderId = target; });
                 localFolders = localFolders.filter(f => f.id !== id);
                 renderExplorer();
+                return;
             }
+            const batch = db.batch();
+            firebaseFolders.filter(f => f.parentId === id).forEach(f => batch.update(db.collection('folders').doc(f.id), { parentId: target }));
+            firebaseFiles.filter(f => f.folderId === id).forEach(f => batch.update(db.collection('files').doc(f.id), { folderId: target }));
+            firebasePhotos.filter(f => f.folderId === id).forEach(f => batch.update(db.collection('photos').doc(f.id), { folderId: target }));
+            batch.delete(db.collection('folders').doc(id));
+            try { await batch.commit(); }
+            catch (err) { alert('Složku se nepodařilo smazat: ' + err.message); }
         }
 
         const GITHUB_MAX_FILE_SIZE_BYTES = 100 * 1024 * 1024;
@@ -3182,7 +3310,11 @@
                     if (xhr.status >= 200 && xhr.status < 300) {
                         resolve(parsed);
                     } else {
-                        const msg = (parsed && parsed.message) ? parsed.message : `HTTP ${xhr.status}`;
+                        let msg = (parsed && parsed.message) ? parsed.message : `HTTP ${xhr.status}`;
+                        if (xhr.status === 401) {
+                            localStorage.removeItem('blbovnik_github_token');
+                            msg = BAD_TOKEN_MESSAGE;
+                        }
                         reject(new Error(msg));
                     }
                 };
@@ -3361,7 +3493,8 @@
             const list = document.getElementById('file-list');
             if (!list) return;
             list.innerHTML = '';
-            const allFiles = [...(isFirebaseActive ? firebaseFiles : []), ...localFiles].filter(f => f.subprojectId === currentSubprojectId && (f.folderId || 'root') === currentFolderId && !f.isPhoto);
+            const parents = folderParents();
+            const allFiles = [...(isFirebaseActive ? firebaseFiles : []), ...localFiles].filter(f => f.subprojectId === currentSubprojectId && shownFolderId(f, parents) === currentFolderId && !f.isPhoto);
 
             if (allFiles.length === 0) {
                 list.innerHTML = '<p style="color: var(--text-secondary); text-align: center;">Žádné soubory v této složce.</p>';
@@ -3383,11 +3516,11 @@
                         ${sizeTag}
                     </div>
                     <div class="file-item-actions">
-                        <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="previewFile('${f.content}', '${safeName}')"><i class="fa-solid fa-eye"></i> Náhled</button>
-                        <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="downloadCleanFile('${f.content}', '${safeName}')"><i class="fa-solid fa-download"></i> Stáhnout</button>
+                        <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="previewFile(${jsArg(f.content)}, ${jsArg(cleanName)})"><i class="fa-solid fa-eye"></i> Náhled</button>
+                        <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="downloadCleanFile(${jsArg(f.content)}, ${jsArg(cleanName)})"><i class="fa-solid fa-download"></i> Stáhnout</button>
                         <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="renameFile('${f.id}')"><i class="fa-solid fa-pen"></i> Přejmenovat</button>
-                        <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="openMoveModal('${f.id}', 'file', '${safeName}')" title="Přesunout"><i class="fa-solid fa-folder-tree"></i> Přesunout</button>
-                        <button class="btn btn-danger" style="padding: 4px 10px; font-size: 0.8rem;" onclick="deleteFile('${f.id}', '${safeName}')"><i class="fa-solid fa-trash"></i></button>
+                        <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="openMoveModal('${f.id}', 'file', ${jsArg(cleanName)})" title="Přesunout"><i class="fa-solid fa-folder-tree"></i> Přesunout</button>
+                        <button class="btn btn-danger" style="padding: 4px 10px; font-size: 0.8rem;" onclick="deleteFile('${f.id}', ${jsArg(cleanName)})"><i class="fa-solid fa-trash"></i></button>
                     </div>
                 `;
                 list.appendChild(li);
@@ -3434,10 +3567,113 @@
         }
 
         function deleteFile(id, name) {
-            if (!confirm(`Smazat soubor "${name}"?`)) return;
-            localFiles = localFiles.filter(f => f.id !== id);
-            renderExplorer();
-            if (isFirebaseActive) db.collection('files').doc(id).delete();
+            if (!confirm(`Smazat soubor "${name}"? Smaže se i z GitHubu.`)) return;
+            deleteMediaItem('files', id, name);
+        }
+
+        const BAD_TOKEN_MESSAGE = 'GitHub token je neplatný nebo vypršel. Zkuste to znovu a zadejte nový.';
+        let githubQueue = Promise.resolve();
+
+        // Mazání jde po jednom, souběžné zápisy do repozitáře se navzájem odmítají.
+        function removeFromGitHub(url) {
+            const run = githubQueue.then(() => removeFromGitHubNow(url));
+            githubQueue = run.catch(() => {});
+            return run;
+        }
+
+        async function removeFromGitHubNow(url) {
+            const { owner, repo, branch } = GITHUB_CONFIG;
+            const prefix = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/`;
+            if (!String(url || '').startsWith(prefix)) return;
+            const path = url.slice(prefix.length);
+            if (!/^(photos|videos|uploads)\//.test(path)) return;
+            const token = getGitHubToken();
+            if (!token) throw new Error('Chybí GitHub token.');
+
+            const api = `https://api.github.com/repos/${owner}/${repo}/contents/${path}`;
+            const headers = { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json' };
+            const failure = status => {
+                if (status !== 401) return new Error(`GitHub odmítl požadavek (HTTP ${status}).`);
+                localStorage.removeItem('blbovnik_github_token');
+                return new Error(BAD_TOKEN_MESSAGE);
+            };
+
+            const info = await fetch(`${api}?ref=${branch}`, { headers, cache: 'no-store' });
+            if (info.status === 404) return; // už tam není
+            if (!info.ok) throw failure(info.status);
+            const { sha } = await info.json();
+            const res = await fetch(api, {
+                method: 'DELETE',
+                headers: { ...headers, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ message: 'Delete via Blbovnik', sha, branch })
+            });
+            if (!res.ok) throw failure(res.status);
+        }
+
+        async function deleteMediaItem(collection, id, label) {
+            if (localFiles.some(f => f.id === id)) {
+                localFiles = localFiles.filter(f => f.id !== id);
+                safeSaveCache('cache_local_files', localFiles);
+                renderExplorer();
+                return;
+            }
+            const item = (collection === 'photos' ? firebasePhotos : firebaseFiles).find(f => f.id === id);
+            if (!item) return;
+            if (!navigator.onLine) { alert('Bez připojení nelze mazat.'); return; }
+            setUploadProgressUI({ visible: true, modeText: 'Mažu', fileName: label, percent: 50, targetText: 'GitHub Repo' });
+            try {
+                try {
+                    await removeFromGitHub(item.url || item.content);
+                } catch (err) {
+                    if (!confirm(`Soubor se z GitHubu nepodařilo smazat: ${err.message}\n\nOdstranit ho aspoň z Blbovníku? Na GitHubu zůstane.`)) return;
+                }
+                await db.collection(collection).doc(id).delete();
+            } catch (err) {
+                alert('Smazání se nepodařilo: ' + err.message);
+            } finally {
+                setUploadProgressUI({ visible: false });
+            }
+        }
+
+        async function deleteSubprojectData(subId, state) {
+            const names = ['files', 'photos', 'tasks', 'folders'];
+            const snaps = await Promise.all(names.map(n => db.collection(n).where('subprojectId', '==', subId).get({ source: 'server' })));
+            for (let i = 0; i < names.length; i++) {
+                for (const doc of snaps[i].docs) {
+                    if (i < 2 && !state.keepOnGitHub) {
+                        const data = doc.data();
+                        try {
+                            await removeFromGitHub(data.url || data.content);
+                        } catch (err) {
+                            if (!confirm(`Soubor "${data.name}" se z GitHubu nepodařilo smazat: ${err.message}\n\nPokračovat a mazat jen z Blbovníku? Soubory na GitHubu zůstanou.`)) {
+                                throw new Error('Mazání zrušeno, část obsahu už mohla být smazána.');
+                            }
+                            state.keepOnGitHub = true;
+                        }
+                    }
+                    await doc.ref.delete();
+                }
+            }
+            await db.collection('subprojects').doc(subId).delete();
+            removeDraft(subId);
+        }
+
+        let isDeleting = false;
+        async function runDeletion(work) {
+            if (isDeleting) return false;
+            if (!navigator.onLine) { alert('Bez připojení nelze mazat.'); return false; }
+            isDeleting = true;
+            setUploadProgressUI({ visible: true, modeText: 'Mažu', fileName: 'Chvíli strpení…', percent: 50, targetText: 'Nezavírejte aplikaci' });
+            try { await work(); return true; }
+            catch (err) { alert('Smazání se nedokončilo: ' + err.message); return false; }
+            finally { isDeleting = false; setUploadProgressUI({ visible: false }); }
+        }
+
+        function describeContent(subIds) {
+            const inside = x => subIds.includes(x.subprojectId);
+            const tasks = (isFirebaseActive ? firebaseTasks : localTasks).filter(inside).length;
+            const files = [...firebaseFiles, ...firebasePhotos, ...localFiles].filter(inside).length;
+            return `Úkoly: ${tasks}, soubory a fotky: ${files}`;
         }
 
         function openMoveModal(itemId, itemType, itemName) {
@@ -3454,8 +3690,12 @@
             const folders = isFirebaseActive ? firebaseFolders : localFolders;
             const subFolders = folders.filter(f => f.subprojectId === currentSubprojectId);
 
+            const parents = folderParents();
             subFolders.forEach(f => {
-                if (itemType === 'folder' && f.id === itemId) return;
+                // složku nelze přesunout do sebe ani do vlastní podsložky
+                if (itemType === 'folder') {
+                    for (let c = f.id; c && c !== 'root'; c = parents.get(c)) if (c === itemId) return;
+                }
                 const opt = document.createElement('option');
                 opt.value = f.id;
                 opt.text = `📁 ${f.name}`;
@@ -3500,8 +3740,10 @@
         }
 
         function openProjectModal(id = null) {
+            const project = id ? (isFirebaseActive ? firebaseProjects : localProjects).find(p => p.id === id) : null;
             document.getElementById('project-edit-id').value = id || '';
-            document.getElementById('project-name-input').value = id ? (isFirebaseActive ? firebaseProjects : localProjects).find(p => p.id === id).name : '';
+            document.getElementById('project-name-input').value = project ? project.name : '';
+            document.getElementById('project-color-input').value = (project && project.color) || '#38bdf8';
             document.getElementById('modal-project').style.display = 'flex';
         }
 
@@ -3524,8 +3766,10 @@
         }
 
         function openSubprojectModal(id = null) {
+            const sub = id ? (isFirebaseActive ? firebaseSubprojects : localSubprojects).find(s => s.id === id) : null;
             document.getElementById('subproject-edit-id').value = id || '';
-            document.getElementById('subproject-name-input').value = id ? (isFirebaseActive ? firebaseSubprojects : localSubprojects).find(s => s.id === id).name : '';
+            document.getElementById('subproject-name-input').value = sub ? sub.name : '';
+            document.getElementById('subproject-color-input').value = (sub && sub.color) || '#38bdf8';
             document.getElementById('modal-subproject').style.display = 'flex';
         }
 
@@ -3548,15 +3792,17 @@
             }
         }
 
-        function deleteSubproject(id) {
-            let subs = isFirebaseActive ? firebaseSubprojects : localSubprojects;
-            let sub = subs.find(s => s.id === id);
+        async function deleteSubproject(id) {
+            const sub = (isFirebaseActive ? firebaseSubprojects : localSubprojects).find(s => s.id === id);
             const name = sub ? sub.name : 'podprojekt';
-
-            if (!confirm(`Smazat podprojekt "${name}"?`)) return;
-
-            if (isFirebaseActive) db.collection('subprojects').doc(id).delete();
-            else { localSubprojects = localSubprojects.filter(s => s.id !== id); renderSubprojects(); }
+            if (!confirm(`Smazat podprojekt "${name}" včetně obsahu?\n\n${describeContent([id])}\n\nSoubory se smažou i z GitHubu.`)) return;
+            if (!isFirebaseActive) {
+                localSubprojects = localSubprojects.filter(s => s.id !== id);
+                localTasks = localTasks.filter(t => t.subprojectId !== id);
+                renderSubprojects();
+                return;
+            }
+            await runDeletion(() => deleteSubprojectData(id, {}));
         }
 
         function openTaskModal(id = null) {
@@ -3618,18 +3864,28 @@
             }
         }
 
-        function deleteCurrentProject() {
-            let projects = isFirebaseActive ? firebaseProjects : localProjects;
-            let p = projects.find(x => x.id === currentProjectId);
-            const name = p ? p.name : 'projekt';
+        async function deleteCurrentProject() {
+            const id = currentProjectId;
+            const project = (isFirebaseActive ? firebaseProjects : localProjects).find(x => x.id === id);
+            const name = project ? project.name : 'projekt';
+            const subIds = (isFirebaseActive ? firebaseSubprojects : localSubprojects).filter(s => s.projectId === id).map(s => s.id);
 
-            if (!confirm(`Smazat celý projekt "${name}" včetně všech podprojektů a dat?`)) return;
+            if (!confirm(`Smazat celý projekt "${name}" včetně všech podprojektů a dat?\n\nPodprojekty: ${subIds.length}, ${describeContent(subIds)}\n\nSoubory se smažou i z GitHubu.`)) return;
 
-            if (isFirebaseActive) db.collection('projects').doc(currentProjectId).delete();
-            else { localProjects = localProjects.filter(item => item.id !== currentProjectId); }
-            
-            selectGlobalAllDeadlines();
-            renderProjects();
+            if (!isFirebaseActive) {
+                localProjects = localProjects.filter(item => item.id !== id);
+                localTasks = localTasks.filter(t => !subIds.includes(t.subprojectId));
+                localSubprojects = localSubprojects.filter(s => s.projectId !== id);
+                selectGlobalAllDeadlines();
+                return;
+            }
+            const ok = await runDeletion(async () => {
+                const snap = await db.collection('subprojects').where('projectId', '==', id).get({ source: 'server' });
+                const state = {};
+                for (const doc of snap.docs) await deleteSubprojectData(doc.id, state);
+                await db.collection('projects').doc(id).delete();
+            });
+            if (ok && currentProjectId === id) selectGlobalAllDeadlines();
         }
 
         function editCurrentProjectName() { if(currentProjectId && currentProjectId !== 'ALL_DEADLINES') openProjectModal(currentProjectId); }
@@ -3945,10 +4201,12 @@
 
                     let singleTapTimer = null;
                     let lastTapTime = 0;
+                    let pressActive = false;
 
                     const startPress = (clientX, clientY) => {
                         if (!calendarEditMode) return;
                         longPressTriggered = false;
+                        pressActive = true;
                         pressStartX = clientX;
                         pressStartY = clientY;
                         cell.classList.add('long-pressing');
@@ -3966,6 +4224,7 @@
                     const movePress = (clientX, clientY) => {
                         if (!longPressTimer) return;
                         if (Math.abs(clientX - pressStartX) > 10 || Math.abs(clientY - pressStartY) > 10) {
+                            pressActive = false;
                             clearLongPress(cell);
                         }
                     };
@@ -3973,8 +4232,10 @@
                     const endPress = () => {
                         if (!calendarEditMode) return;
                         const wasLongPress = longPressTriggered;
+                        const wasTap = pressActive;
+                        pressActive = false;
                         clearLongPress(cell);
-                        if (!wasLongPress) {
+                        if (wasTap && !wasLongPress) {
                             const nowTs = Date.now();
                             if (nowTs - lastTapTime <= 320) {
                                 lastTapTime = 0;
@@ -4013,6 +4274,7 @@
                     });
 
                     cell.addEventListener('touchcancel', () => {
+                        pressActive = false;
                         clearLongPress(cell);
                     });
 
@@ -4032,6 +4294,7 @@
                     });
 
                     cell.addEventListener('mouseleave', () => {
+                        pressActive = false;
                         clearLongPress(cell);
                     });
 
@@ -4077,12 +4340,7 @@
                 const sub = subs.find(s => s.id === currentSubprojectId);
                 if (sub) {
                     document.getElementById('active-subproject-breadcrumb-name').innerText = sub.name;
-                    if (!preserveEditorIfFocused || !quill.hasFocus()) {
-                        const nextDoc = sub.docContent || '';
-                        if (quill.root.innerHTML !== nextDoc) {
-                            quill.root.innerHTML = nextDoc;
-                        }
-                    }
+                    showDocument(sub);
                 }
                 renderTasks();
                 renderExplorer();
@@ -4305,19 +4563,26 @@
                 firebaseProjects = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_projects', firebaseProjects);
                 renderProjects();
+                if (currentProjectId === 'ALL_DEADLINES') renderGlobalAllDeadlinesView();
             }));
 
             unsubscribers.push(db.collection('subprojects').onSnapshot(snap => {
                 firebaseSubprojects = snap.docs.map(doc => ({ id: doc.id, ...doc.data() }));
                 safeSaveCache('cache_subprojects', firebaseSubprojects);
+                // koncept shodný s textem potvrzeným serverem už není potřeba
+                if (snap.metadata && !snap.metadata.hasPendingWrites && !snap.metadata.fromCache) {
+                    firebaseSubprojects.forEach(s => {
+                        const draft = getDraft(s.id);
+                        if (draft !== null && !savingDocs.has(s.id) && normalizeDoc(draft) === normalizeDoc(s.docContent)) removeDraft(s.id);
+                    });
+                }
+                if (currentProjectId === 'ALL_DEADLINES') renderGlobalAllDeadlinesView();
                 if (currentProjectId && currentProjectId !== 'ALL_DEADLINES') renderSubprojects();
                 if (currentSubprojectId && currentSubprojectId !== 'LIST') {
                     const sub = firebaseSubprojects.find(s => s.id === currentSubprojectId);
                     if (sub) {
                         document.getElementById('active-subproject-breadcrumb-name').innerText = sub.name;
-                        if (!quill.hasFocus() && quill.root.innerHTML !== (sub.docContent || '')) {
-                            quill.root.innerHTML = sub.docContent || '';
-                        }
+                        showDocument(sub);
                     }
                     renderBreadcrumbs();
                 }
@@ -4577,6 +4842,7 @@
                 '2 = Aktivovat / obnovit biometrii',
                 '3 = Zrušit biometrii',
                 '4 = Odhlásit toto zařízení',
+                '5 = Zadat nový GitHub token',
                 '0 = Zavřít'
             ].join('\n'), '0');
             if (choice === '1') startPinChangeFlow();
@@ -4585,10 +4851,20 @@
                 localStorage.removeItem(BIO_STORAGE_KEY);
                 alert('Biometrie byla zrušena.');
             } else if (choice === '4') {
+                const hasDrafts = Object.keys(localStorage).some(k => k.startsWith(DRAFT_PREFIX));
+                if (hasDrafts && !confirm('Máte neuložené návody. Odhlášením se smažou. Pokračovat?')) return;
                 auth.signOut().then(() => {
-                    Object.keys(localStorage).filter(k => k.startsWith('cache_')).forEach(k => localStorage.removeItem(k));
+                    Object.keys(localStorage)
+                        .filter(k => k.startsWith('cache_') || k.startsWith(DRAFT_PREFIX) || k.startsWith('gh_repo_size_') || k === 'blbovnik_github_token')
+                        .forEach(k => localStorage.removeItem(k));
                     location.reload();
                 });
+            } else if (choice === '5') {
+                const token = prompt('Nový GitHub token:');
+                if (token && token.trim()) {
+                    localStorage.setItem('blbovnik_github_token', token.trim());
+                    alert('Token uložen.');
+                }
             }
         }
 
