@@ -197,6 +197,11 @@ function el(tag, text, cls) {
   if (cls) node.className = cls;
   return node;
 }
+function line(label, value) {
+  const row = el('div', '', 'val');
+  row.append(el('strong', label + ': '), value);
+  return row;
+}
 function button(text, onClick, cls) {
   const b = el('button', text, cls);
   b.type = 'button';
@@ -218,11 +223,11 @@ function render() {
   const found = items.filter(i => [i.name, i.nick, i.mail].join(' ').toLowerCase().includes(q));
   if (!found.length) return list.append(el('p', 'Žádné záznamy.', 'muted'));
   found.forEach(i => {
-    const card = el('div', '', 'box'), row = el('div', '', 'row'), pass = el('div', i.pass ? '••••••••' : '', 'val');
+    const card = el('div', '', 'box'), row = el('div', '', 'row'), pass = el('span', '••••••••');
     card.append(el('strong', i.name));
-    if (i.nick) card.append(el('div', i.nick, 'val'));
-    if (i.mail) card.append(el('div', i.mail, 'val'));
-    card.append(pass);
+    if (i.nick) card.append(line('Nick', i.nick));
+    if (i.mail) card.append(line('E-mail', i.mail));
+    if (i.pass) card.append(line('Heslo', pass));
     if (i.note) card.append(el('div', i.note, 'muted val'));
     if (i.nick) row.append(button('Kopírovat nick', e => copy(i.nick, e.target)));
     if (i.mail) row.append(button('Kopírovat e-mail', e => copy(i.mail, e.target)));
