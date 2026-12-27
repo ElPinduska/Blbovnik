@@ -1278,7 +1278,8 @@
                             </label>
                         </div>
                         <input type="file" id="photo-camera-input" accept="image/*" capture="environment" style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
-                        <input type="file" id="photo-input" accept="image/*" multiple style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
+                        <!-- Vymyšlený typ v accept: Chrome na Androidu pak neotevře Photo Picker, jehož soubory často nejdou přečíst. -->
+                        <input type="file" id="photo-input" accept="image/*,application/x-blbovnik" multiple style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
                         <!-- Bez atributu accept Android obvykle nabídne systémový výběr Soubory místo Photo Pickeru. -->
                         <input type="file" id="photo-files-input" multiple style="display: none;" onclick="this.value=null" onchange="uploadPhoto(event)">
                         <input type="file" id="video-files-input" multiple style="display: none;" onclick="this.value=null" onchange="uploadVideo(event)">
@@ -1287,21 +1288,25 @@
                         Nejdou fotky vybrat z galerie? <label for="photo-files-input" style="cursor: pointer; text-decoration: underline; color: var(--accent-color);">Vybrat přes Soubory</label>
                     </p>
 
-                    <div id="photo-retry-queue-box" style="display: none; margin-top: 14px; padding: 12px 14px; border-radius: 10px; background: rgba(245, 158, 11, 0.12); border: 1px solid var(--warning-color);">
-                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
-                            <div style="font-size: 0.88rem; color: #fde68a;">
-                                <i class="fa-solid fa-triangle-exclamation"></i>
-                                <strong id="photo-retry-queue-title">Zbývající fotky k dohrání</strong>
-                                <div id="photo-retry-queue-list" style="font-size: 0.8rem; color: var(--text-secondary); margin-top: 3px;"></div>
-                            </div>
-                            <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                                <button type="button" id="photo-retry-btn" class="btn btn-primary" style="padding: 6px 12px; font-size: 0.82rem;" onclick="retryFailedPhotos()">
-                                    <i class="fa-solid fa-rotate"></i> Zkusit znovu
-                                </button>
-                                <button type="button" class="btn btn-secondary" style="padding: 6px 12px; font-size: 0.82rem;" onclick="clearPendingPhotoQueue()">
-                                    Skrýt
-                                </button>
-                            </div>
+                    <div id="photo-retry-queue-box" style="display: none; margin-bottom: 14px; padding: 12px 14px; border-radius: 10px; background: rgba(245, 158, 11, 0.12); border: 1px solid var(--warning-color);">
+                        <div style="font-size: 0.9rem; color: #fde68a;">
+                            <i class="fa-solid fa-triangle-exclamation"></i>
+                            <strong id="photo-retry-queue-title"></strong>
+                        </div>
+                        <div id="photo-retry-queue-list" style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 6px;"></div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px;">
+                            <button type="button" id="photo-stop-btn" class="btn btn-danger" style="padding: 8px 14px; font-size: 0.85rem;" onclick="stopPhotoBatch()">
+                                <i class="fa-solid fa-stop"></i> Přestat zkoušet
+                            </button>
+                            <button type="button" id="photo-retry-btn" class="btn btn-primary" style="padding: 8px 14px; font-size: 0.85rem;" onclick="retryFailedPhotos()">
+                                <i class="fa-solid fa-rotate"></i> Zkusit znovu
+                            </button>
+                            <label id="photo-reselect-btn" for="photo-input" class="btn btn-secondary" style="padding: 8px 14px; font-size: 0.85rem; margin: 0; cursor: pointer;">
+                                <i class="fa-solid fa-image"></i> Vybrat fotky znovu
+                            </label>
+                            <button type="button" id="photo-hide-btn" class="btn btn-secondary" style="padding: 8px 14px; font-size: 0.85rem;" onclick="clearPendingPhotoQueue()">
+                                Skrýt
+                            </button>
                         </div>
                     </div>
 
@@ -2695,8 +2700,15 @@
         let pendingPhotoQueue = {
             subprojectId: null,
             folderId: null,
-            items: [] // { name, status: 'pending' | 'uploaded' | 'failed' }
+            items: [] // { key, name, file, blob, status, reads, otherFails }
         };
+
+        // --- DÁVKOVÉ NAHRÁVÁNÍ FOTEK ---
+        const MAX_PHOTO_READS = 3;
+        let photoBatchRunning = false;
+        let photoStopRequested = false;
+        let photoBatchNote = '';
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
         function normalizePendingItems() {
             if (!Array.isArray(pendingPhotoQueue.items)) {
@@ -2704,6 +2716,9 @@
             }
             return pendingPhotoQueue.items;
         }
+
+        const hasUnfinishedBatch = () => normalizePendingItems().some(it => it.status !== 'uploaded')
+            && pendingPhotoQueue.subprojectId === currentSubprojectId && pendingPhotoQueue.folderId === currentFolderId;
 
         function renderPendingPhotoQueue() {
             const box = document.getElementById('photo-retry-queue-box');
@@ -2714,53 +2729,51 @@
             const items = normalizePendingItems();
             const sameContext = pendingPhotoQueue.subprojectId === currentSubprojectId &&
                 pendingPhotoQueue.folderId === currentFolderId;
-            if (!sameContext || !items.length) {
+            // během nahrávání je rámeček vidět vždy, aby šlo zkoušení zastavit
+            if (!items.length || (!sameContext && !photoBatchRunning)) {
                 box.style.display = 'none';
                 return;
             }
 
-            const missingItems = items.filter(it => it.status !== 'uploaded');
-            const uploadedItems = items.filter(it => it.status === 'uploaded');
+            const missing = items.filter(it => it.status !== 'uploaded');
+            const unreadable = missing.filter(it => !it.blob && it.reads >= MAX_PHOTO_READS);
+            const show = (id, visible) => { document.getElementById(id).style.display = visible ? 'inline-flex' : 'none'; };
 
             box.style.display = 'block';
-            titleEl.textContent = `Přehled dávky: nahráno ${uploadedItems.length} / ${items.length}, zbývá dohrát ${missingItems.length}`;
-            document.getElementById('photo-retry-btn').style.display = missingItems.some(it => it.blob) ? '' : 'none';
-
-            const chipsHtml = items.map(it => {
-                const isUploaded = it.status === 'uploaded';
-                const bg = isUploaded ? 'rgba(34, 197, 94, 0.16)' : 'rgba(239, 68, 68, 0.18)';
-                const border = isUploaded ? 'rgba(34, 197, 94, 0.55)' : 'rgba(239, 68, 68, 0.65)';
-                const color = isUploaded ? '#86efac' : '#fca5a5';
-                const icon = isUploaded ? 'fa-check' : 'fa-xmark';
-                const label = isUploaded ? 'OK' : 'CHYBÍ';
-                return `<span style="display:inline-flex;align-items:center;gap:5px;padding:3px 8px;border-radius:999px;background:${bg};border:1px solid ${border};color:${color};font-size:0.78rem;font-weight:600;">
-                    <i class="fa-solid ${icon}"></i> ${escapeHtml(it.name)} <span style="opacity:0.85;">(${label})</span>
-                </span>`;
-            }).join(' ');
-
-            const unreadable = missingItems.some(it => !it.blob)
-                ? '<div style="margin-top:6px;">Některé fotky nešly z telefonu přečíst, vyberte je prosím znovu.</div>' : '';
-            listEl.innerHTML = `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:6px;">${chipsHtml}</div>${unreadable}`;
+            titleEl.textContent = `Nahráno ${items.length - missing.length} z ${items.length} fotek, chybí ${missing.length}`;
+            listEl.textContent = photoBatchRunning ? photoBatchNote
+                : unreadable.length ? `Z telefonu nejde přečíst fotek: ${unreadable.length}. Vyberte je znovu, klidně všechny, už nahrané se přeskočí.`
+                : 'Zkoušení je zastavené.';
+            show('photo-stop-btn', photoBatchRunning);
+            show('photo-retry-btn', !photoBatchRunning && missing.length > 0);
+            show('photo-reselect-btn', !photoBatchRunning && unreadable.length > 0);
+            show('photo-hide-btn', !photoBatchRunning);
         }
 
         function clearPendingPhotoQueue() {
+            if (photoBatchRunning) return;
             pendingPhotoQueue = { subprojectId: null, folderId: null, items: [] };
             renderPendingPhotoQueue();
         }
 
-        // --- DÁVKOVÉ NAHRÁVÁNÍ FOTEK ---
-        let photoBatchRunning = false;
-        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+        function stopPhotoBatch() {
+            photoStopRequested = true;
+            photoBatchNote = 'Zastavuji po právě rozdělané fotce…';
+            renderPendingPhotoQueue();
+        }
 
-        // Android umí po chvíli odebrat oprávnění k souborům z galerie, proto se všechny
-        // fotky načtou a zmenší do paměti hned po výběru, ještě před nahráváním.
-        async function readPhotoIntoMemory(file, index) {
-            const name = stripTimestampPrefix(file.name || `fotka_${index + 1}`);
+        // Fotka se načte a zmenší do paměti hned po výběru, ještě před nahráváním.
+        async function readPhotoIntoMemory(item) {
+            const file = item.file;
+            const name = stripTimestampPrefix(file.name || 'fotka');
             const jpgName = /\.jpe?g$/i.test(name) ? name : name.replace(/\.[^.]+$/, '') + '.jpg';
-            for (let attempt = 0; attempt < 3; attempt++) {
-                if (attempt) await wait(500 * attempt);
+            item.reads++;
+            for (let attempt = 0; attempt < 2; attempt++) {
+                if (attempt) await wait(500);
                 try {
-                    return { name: jpgName, blob: await resizeImageBlobToFullHd(file), status: 'pending' };
+                    item.blob = await resizeImageBlobToFullHd(file);
+                    item.name = jpgName;
+                    return;
                 } catch (err) {
                     console.warn('Zmenšení fotky selhalo:', name, err);
                 }
@@ -2768,16 +2781,18 @@
                     const copy = new Blob([await file.arrayBuffer()], { type: file.type || 'image/jpeg' });
                     if (!copy.size) continue;
                     try {
-                        return { name: jpgName, blob: await resizeImageBlobToFullHd(copy), status: 'pending' };
+                        item.blob = await resizeImageBlobToFullHd(copy);
+                        item.name = jpgName;
                     } catch (_) {
                         // formát, který prohlížeč neumí zmenšit, se nahraje v původní velikosti
-                        return { name, blob: copy, status: 'pending' };
+                        item.blob = copy;
+                        item.name = name;
                     }
+                    return;
                 } catch (err) {
                     console.warn('Fotku se nepodařilo přečíst:', name, err);
                 }
             }
-            return { name, blob: null, status: 'failed' };
         }
 
         async function uploadPhotoWithRetry(item, batch, token, modeText) {
@@ -2795,70 +2810,116 @@
             }
         }
 
+        // Zkouší chybějící fotky po kolech, dokud se nenahrají všechny nebo to uživatel nezastaví.
         async function runPhotoBatch(prepare) {
             if (photoBatchRunning) { alert('Počkejte, až doběhne předchozí nahrávání.'); return; }
             photoBatchRunning = true;
+            photoStopRequested = false;
+            photoBatchNote = 'Načítám fotky z telefonu…';
             // obrazovka během nahrávání nezhasne (pokud to prohlížeč umí)
             const screenLock = navigator.wakeLock?.request('screen').catch(() => null);
+            let message = '';
             try {
                 const batch = await prepare();
                 const token = getGitHubToken();
-                const todo = batch.items.filter(it => it.status !== 'uploaded' && it.blob);
-                let lastError = token ? '' : 'Chybí GitHub token.';
+                let fatal = token ? '' : 'Chybí GitHub token.';
+                let lastError = '';
 
-                for (let i = 0; token && i < todo.length; i++) {
-                    try {
-                        await uploadPhotoWithRetry(todo[i], batch, token, `Nahrávám ${i + 1}/${todo.length}`);
-                        todo[i].status = 'uploaded';
-                        todo[i].blob = null;
-                    } catch (err) {
-                        console.error('Chyba při dávkovém nahrávání fotky:', todo[i].name, err);
-                        todo[i].status = 'failed';
-                        lastError = err.message;
-                        if (err.status === 401) break; // se špatným tokenem nemá smysl pokračovat
+                for (let round = 1; !fatal && !photoStopRequested; round++) {
+                    const todo = batch.items.filter(it => it.status !== 'uploaded');
+                    photoBatchNote = round === 1 ? 'Nahrávám…' : `Zkouším chybějící znovu (${round}. kolo)…`;
+                    renderPendingPhotoQueue();
+
+                    for (let i = 0; i < todo.length && !fatal && !photoStopRequested; i++) {
+                        const item = todo[i];
+                        if (!item.blob && item.reads < MAX_PHOTO_READS) await readPhotoIntoMemory(item);
+                        if (!item.blob) { item.status = 'failed'; continue; }
+                        try {
+                            await uploadPhotoWithRetry(item, batch, token, `Nahrávám ${i + 1}/${todo.length}`);
+                            item.status = 'uploaded';
+                            item.blob = null;
+                            item.file = null;
+                        } catch (err) {
+                            console.error('Chyba při dávkovém nahrávání fotky:', item.name, err);
+                            item.status = 'failed';
+                            lastError = err.message;
+                            if (err.status === 401) fatal = err.message; // se špatným tokenem nemá smysl pokračovat
+                            else if (err.status === undefined) item.otherFails++; // chyba mimo GitHub, neopakovat donekonečna
+                        }
+                        renderPendingPhotoQueue();
                     }
+
+                    const waiting = batch.items.filter(it => it.status !== 'uploaded' &&
+                        (it.blob ? it.otherFails < 3 : it.reads < MAX_PHOTO_READS));
+                    if (!waiting.length || fatal || photoStopRequested) break;
+
+                    setUploadProgressUI({ visible: false });
+                    photoBatchNote = `Za chvíli to zkusím znovu…${lastError ? ' (' + lastError + ')' : ''}`;
+                    renderPendingPhotoQueue();
+                    // pauza se postupně prodlužuje a tlačítko ji umí kdykoli přerušit
+                    const until = Date.now() + Math.min(30000, 3000 * round);
+                    while (Date.now() < until && !photoStopRequested) await wait(250);
                 }
 
                 const uploaded = batch.items.filter(it => it.status === 'uploaded').length;
-                const missing = batch.items.length - uploaded;
-                pendingPhotoQueue = missing ? batch : { subprojectId: null, folderId: null, items: [] };
-                renderPendingPhotoQueue();
-                setUploadProgressUI({ visible: false });
-                alert(missing
-                    ? `Nahráno ${uploaded} z ${batch.items.length} fotek, chybí ${missing}. Přehled najdete v části Fotky a videa.${lastError ? '\n\n' + lastError : ''}`
-                    : `Nahráno všech ${uploaded} fotek.`);
+                if (uploaded === batch.items.length) {
+                    pendingPhotoQueue = { subprojectId: null, folderId: null, items: [] };
+                    message = `Nahráno všech ${uploaded} fotek.`;
+                } else if (fatal) {
+                    message = fatal;
+                } else if (!photoStopRequested) {
+                    message = `Nahráno ${uploaded} z ${batch.items.length} fotek. Jak dál, najdete v rámečku v části Fotky a videa.${lastError ? '\n\n' + lastError : ''}`;
+                }
             } catch (err) {
-                alert('Nahrávání se nepodařilo: ' + err.message);
+                message = 'Nahrávání se nepodařilo: ' + err.message;
             } finally {
                 photoBatchRunning = false;
                 setUploadProgressUI({ visible: false });
+                renderPendingPhotoQueue();
                 (await screenLock)?.release().catch(() => {});
             }
+            if (message) alert(message);
         }
 
         function uploadPhotoBatch(files, input, subprojectId, folderId) {
+            // Nedokončená dávka se doplní: už nahrané fotky z nového výběru se přeskočí.
+            const previous = hasUnfinishedBatch() ? pendingPhotoQueue.items : [];
             return runPhotoBatch(async () => {
-                const items = [];
-                for (let i = 0; i < files.length; i++) {
+                const items = [...previous];
+                const added = [];
+                for (const file of files) {
+                    const key = `${file.name}|${file.size}`;
+                    const known = items.findIndex(it => it.key === key);
+                    if (known >= 0 && items[known].status === 'uploaded') continue;
+                    const item = { key, file, name: stripTimestampPrefix(file.name || 'fotka'), blob: null, status: 'pending', reads: 0, otherFails: 0 };
+                    if (known >= 0) items[known] = item;
+                    else items.push(item);
+                    added.push(item);
+                }
+                pendingPhotoQueue = { subprojectId, folderId, items };
+                for (let i = 0; i < added.length && !photoStopRequested; i++) {
+                    renderPendingPhotoQueue();
                     setUploadProgressUI({
                         visible: true,
-                        modeText: `Načítám ${i + 1}/${files.length}`,
-                        fileName: files[i].name,
-                        percent: (i / files.length) * 100,
+                        modeText: `Načítám ${i + 1}/${added.length}`,
+                        fileName: added[i].name,
+                        percent: (i / added.length) * 100,
                         loadedBytes: 0,
-                        totalBytes: files[i].size || 0,
+                        totalBytes: added[i].file.size || 0,
                         targetText: 'Z telefonu'
                     });
-                    items.push(await readPhotoIntoMemory(files[i], i));
+                    await readPhotoIntoMemory(added[i]);
                 }
                 input.value = '';
-                return { subprojectId, folderId, items };
+                return pendingPhotoQueue;
             });
         }
 
         function retryFailedPhotos() {
+            if (photoBatchRunning) return;
             const batch = pendingPhotoQueue;
-            if (batch.items.some(it => it.status !== 'uploaded' && it.blob)) runPhotoBatch(async () => batch);
+            batch.items.forEach(it => { if (it.status !== 'uploaded') { it.reads = 0; it.otherFails = 0; } });
+            runPhotoBatch(async () => batch);
         }
 
         async function uploadPhoto(event) {
@@ -2874,8 +2935,10 @@
                 return;
             }
 
-            // víc fotek najednou: nejdřív vše načíst, teprve potom nahrávat
-            if (files.length > 1) return uploadPhotoBatch(files, input, subprojectId, folderId);
+            // víc fotek najednou (nebo doplnění nedokončené dávky): nejdřív vše načíst, teprve potom nahrávat
+            if (files.length > 1 || (input.id !== 'photo-camera-input' && hasUnfinishedBatch())) {
+                return uploadPhotoBatch(files, input, subprojectId, folderId);
+            }
 
             const token = getGitHubToken();
             if (!token) {
@@ -3012,14 +3075,6 @@
                 if (res && res.skipped) return;
                 if (res && res.ok) {
                     uploadedCount++;
-                    const items = normalizePendingItems();
-                    const targetName = stripTimestampPrefix(files[0].name || '');
-                    const match = items.find(it => it.name === targetName && it.status !== 'uploaded');
-                    if (match) {
-                        match.status = 'uploaded';
-                        match.blob = null;
-                        renderPendingPhotoQueue();
-                    }
                 }
             } catch (err) {
                 console.error('Chyba při nahrávání fotky:', err);
