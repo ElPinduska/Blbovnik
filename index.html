@@ -3582,11 +3582,12 @@
         }
 
         async function removeFromGitHubNow(url) {
-            const { owner, repo, branch } = GITHUB_CONFIG;
-            const prefix = `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/`;
-            if (!String(url || '').startsWith(prefix)) return;
-            const path = url.slice(prefix.length);
-            if (!/^(photos|videos|uploads)\//.test(path)) return;
+            const { owner, branch } = GITHUB_CONFIG;
+            // Soubor může ležet i ve starším datovém repozitáři (bez přípony nebo _v2, _v3…), proto se repozitář bere z adresy souboru.
+            const base = GITHUB_CONFIG.repo.replace(/_v\d+$/i, '');
+            const match = String(url || '').match(new RegExp(`^https://raw\\.githubusercontent\\.com/${owner}/(${base}(?:_v\\d+)?)/${branch}/((?:photos|videos|uploads)/.+)$`, 'i'));
+            if (!match) return;
+            const [, repo, path] = match;
             const token = getGitHubToken();
             if (!token) throw new Error('Chybí GitHub token.');
 
@@ -3598,7 +3599,11 @@
                 return new Error(BAD_TOKEN_MESSAGE);
             };
 
-            const info = await fetch(`${api}?ref=${branch}`, { headers, cache: 'no-store' });
+            // Soubory nad 1 MB GitHub vrací jen v "raw" nebo "object" formátu; "object" obsahuje sha.
+            const info = await fetch(`${api}?ref=${branch}`, {
+                headers: { ...headers, 'Accept': 'application/vnd.github.object+json' },
+                cache: 'no-store'
+            });
             if (info.status === 404) return; // už tam není
             if (!info.ok) throw failure(info.status);
             const { sha } = await info.json();
