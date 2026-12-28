@@ -509,20 +509,26 @@
         .photo-info-row { display: flex; justify-content: space-between; align-items: center; width: 100%; }
         .size-tag { font-size: 0.75rem; color: var(--accent-color); background: rgba(56, 189, 248, 0.1); padding: 2px 6px; border-radius: 4px; }
 
-        /* Označování fotek a videí: menší náhledy, klepnutím se označí */
-        .photo-select-bar { display: none; position: sticky; top: 0; z-index: 5; gap: 8px; flex-wrap: wrap; padding: 10px 0; margin-bottom: 6px; background-color: var(--card-bg); }
-        .photo-select-bar .btn { padding: 8px 14px; font-size: 0.85rem; }
+        .upload-date { font-size: 0.75rem; color: var(--text-secondary); white-space: nowrap; }
+
+        /* Označování fotek, videí a souborů: klepnutím se položka označí */
+        .select-bar { display: none; position: sticky; top: 0; z-index: 5; gap: 8px; flex-wrap: wrap; padding: 10px 0; margin-bottom: 6px; background-color: var(--card-bg); }
+        .select-bar .btn { padding: 8px 14px; font-size: 0.85rem; }
         .photo-grid.selecting { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
         .photo-grid.selecting img, .photo-grid.selecting video { height: 100px; }
-        .photo-grid.selecting .photo-footer { padding: 4px 6px; font-size: 0.7rem; }
+        .photo-grid.selecting .photo-footer { padding: 4px 6px; gap: 2px; font-size: 0.7rem; }
         .photo-grid.selecting .photo-info-row span { max-width: 100% !important; }
+        .photo-grid.selecting .upload-date { font-size: 0.68rem; }
         .photo-grid.selecting .size-tag, .photo-grid.selecting .photo-footer > div:last-child { display: none !important; }
-        .photo-select-cover { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; background: transparent; border: 3px solid transparent; border-radius: 8px; cursor: pointer; }
-        .photo-select-tick { position: absolute; top: 5px; left: 5px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; background: rgba(15, 23, 42, 0.6); color: #fff; font-size: 18px; font-weight: 700; line-height: 24px; text-align: center; }
-        .photo-card.selected .photo-select-cover { border-color: var(--danger-color); background: rgba(239, 68, 68, 0.25); }
-        .photo-card.selected .photo-select-tick { background: var(--danger-color); }
-        .photo-card.selected .photo-select-tick::after { content: '✓'; }
-        .photo-card.is-video .photo-select-cover::after { content: '▶'; position: absolute; top: 36px; left: 0; right: 0; color: #fff; font-size: 24px; text-align: center; text-shadow: 0 0 6px #000; }
+        .file-list.selecting .file-item { position: relative; padding-left: 52px; }
+        .file-list.selecting .file-item-actions { display: none; }
+        .select-cover { position: absolute; inset: 0; width: 100%; height: 100%; padding: 0; background: transparent; border: 3px solid transparent; border-radius: 8px; cursor: pointer; }
+        .select-tick { position: absolute; top: 5px; left: 5px; width: 28px; height: 28px; border-radius: 50%; border: 2px solid #fff; background: rgba(15, 23, 42, 0.6); color: #fff; font-size: 18px; font-weight: 700; line-height: 24px; text-align: center; }
+        .file-item .select-tick { top: calc(50% - 14px); left: 10px; }
+        .selected > .select-cover { border-color: var(--danger-color); background: rgba(239, 68, 68, 0.25); }
+        .selected > .select-cover .select-tick { background: var(--danger-color); }
+        .selected > .select-cover .select-tick::after { content: '✓'; }
+        .photo-card.is-video .select-cover::after { content: '▶'; position: absolute; top: 36px; left: 0; right: 0; color: #fff; font-size: 24px; text-align: center; text-shadow: 0 0 6px #000; }
 
         .editor-container-wrapper {
             background-color: #0f172a; border-radius: 10px; border: 1px solid var(--card-border); overflow: hidden;
@@ -1286,7 +1292,7 @@
                             <label for="photo-input" class="btn btn-primary" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 8px;">
                                 <i class="fa-solid fa-photo-film"></i> Nahrát fotky &amp; videa
                             </label>
-                            <button type="button" id="photo-select-btn" class="btn btn-secondary" style="display: none;" onclick="setPhotoSelectMode(true)">
+                            <button type="button" id="photo-select-btn" class="btn btn-secondary" style="display: none;" onclick="setSelectMode('photos', true)">
                                 <i class="fa-solid fa-check-double"></i> Označit
                             </button>
                         </div>
@@ -1315,12 +1321,12 @@
                         </div>
                     </div>
 
-                    <div id="photo-select-bar" class="photo-select-bar">
-                        <button type="button" id="photo-select-all-btn" class="btn btn-secondary" onclick="toggleAllPhotos()">Označit vše</button>
-                        <button type="button" id="photo-delete-selected-btn" class="btn btn-danger" onclick="deleteSelectedPhotos()">
+                    <div id="photo-select-bar" class="select-bar">
+                        <button type="button" id="photo-select-all-btn" class="btn btn-secondary" onclick="toggleAllSelected('photos')">Označit vše</button>
+                        <button type="button" id="photo-delete-selected-btn" class="btn btn-danger" onclick="deleteSelected('photos')">
                             <i class="fa-solid fa-trash"></i><span>Smazat (<span id="photo-select-count">0</span>)</span>
                         </button>
-                        <button type="button" class="btn btn-secondary" onclick="setPhotoSelectMode(false)">Zrušit</button>
+                        <button type="button" class="btn btn-secondary" onclick="setSelectMode('photos', false)">Zrušit</button>
                     </div>
                     <div class="photo-grid" id="photo-grid"></div>
                 </section>
@@ -1335,6 +1341,9 @@
                             <label for="file-input" class="btn btn-primary" style="cursor: pointer; margin: 0; display: inline-flex; align-items: center; gap: 8px;">
                                 <i class="fa-solid fa-upload"></i> Nahrát soubor
                             </label>
+                            <button type="button" id="file-select-btn" class="btn btn-secondary" style="display: none;" onclick="setSelectMode('files', true)">
+                                <i class="fa-solid fa-check-double"></i> Označit
+                            </button>
                             <input type="file" id="file-input" multiple style="display: none;" onclick="this.value=null" onchange="uploadFile(event)">
                         </div>
                     </div>
@@ -1342,12 +1351,19 @@
                     <div class="folder-breadcrumbs" id="folder-breadcrumbs"></div>
                     <div class="folder-grid" id="folder-grid"></div>
 
-                    <label for="file-input-drag" class="upload-area" style="display: block; cursor: pointer;">
+                    <label for="file-input-drag" id="file-drop-area" class="upload-area" style="display: block; cursor: pointer;">
                         <i class="fa-solid fa-file-arrow-up fa-2x" style="color: var(--accent-color); margin-bottom: 10px;"></i>
                         <p>Klikněte pro nahrání jednoho nebo více souborů a kódů (podporuje složky a podadresáře)</p>
                     </label>
                     <input type="file" id="file-input-drag" multiple style="display: none;" onclick="this.value=null" onchange="uploadFile(event)">
 
+                    <div id="file-select-bar" class="select-bar">
+                        <button type="button" id="file-select-all-btn" class="btn btn-secondary" onclick="toggleAllSelected('files')">Označit vše</button>
+                        <button type="button" id="file-delete-selected-btn" class="btn btn-danger" onclick="deleteSelected('files')">
+                            <i class="fa-solid fa-trash"></i><span>Smazat (<span id="file-select-count">0</span>)</span>
+                        </button>
+                        <button type="button" class="btn btn-secondary" onclick="setSelectMode('files', false)">Zrušit</button>
+                    </div>
                     <ul class="file-list" id="file-list"></ul>
                 </section>
             </div>
@@ -1679,6 +1695,12 @@
 
         function stripTimestampPrefix(name) {
             return String(name || '').replace(/^\d{10,}_/, '');
+        }
+
+        // Čas nahrání je v názvu souboru na GitHubu (…/1712345678901_nazev), takže datum mají i dřív nahrané soubory.
+        function uploadDateTag(url) {
+            const match = String(url || '').match(/\/(\d{13})_[^\/]*$/);
+            return match ? `<span class="upload-date">${new Date(Number(match[1])).toLocaleDateString('cs-CZ')}</span>` : '';
         }
 
         function previewPhoto(url, name) {
@@ -2226,7 +2248,7 @@
         function selectSubproject(subId, preserveEditorIfFocused = false) {
             currentSubprojectId = subId;
             currentFolderId = 'root';
-            photoSelectContext = '';
+            Object.values(selections).forEach(sel => { sel.context = ''; });
             document.getElementById('view-global-all-deadlines').style.display = 'none';
             document.getElementById('view-subprojects-list').style.display = 'none';
             document.getElementById('view-subproject-detail').style.display = 'block';
@@ -3086,16 +3108,7 @@
             grid.innerHTML = '';
             const allPhotos = currentFolderPhotos();
 
-            // označení platí jen pro právě otevřenou složku
-            const context = `${currentSubprojectId}|${currentFolderId}`;
-            if (context !== photoSelectContext || !allPhotos.length) {
-                photoSelectContext = context;
-                photoSelectMode = false;
-                selectedPhotos.clear();
-            }
-            const shownIds = new Set(allPhotos.map(p => p.id));
-            selectedPhotos.forEach(id => { if (!shownIds.has(id)) selectedPhotos.delete(id); });
-            updatePhotoSelectUI();
+            syncSelection('photos', allPhotos);
 
             if (allPhotos.length === 0) {
                 grid.innerHTML = '<p style="color: var(--text-secondary); grid-column: 1/-1;">Zatím žádné fotky ani videa v této složce.</p>';
@@ -3125,6 +3138,7 @@
                             <span style="font-weight: 600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; max-width:110px;" title="${safeName}">${safeName}</span>
                             ${sizeTag}
                         </div>
+                        ${uploadDateTag(mediaUrl)}
                         <div style="display: flex; justify-content: space-between; align-items: center; gap: 4px; margin-top: 4px;">
                             ${isVideo ? `<button class="btn btn-primary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="previewVideo(${urlArg}, ${nameArg})" title="Přehrát video"><i class="fa-solid fa-play"></i></button>` : ''}
                             <button class="btn btn-secondary" style="padding: 2px 6px; font-size: 0.75rem;" onclick="downloadCleanFile(${urlArg}, ${nameArg})" title="Stáhnout"><i class="fa-solid fa-download"></i></button>
@@ -3135,71 +3149,103 @@
                     </div>
                 `;
                 card.dataset.id = p.id;
-                if (photoSelectMode) {
+                if (selections.photos.mode) {
                     const video = card.querySelector('video');
                     if (video) {
                         video.removeAttribute('controls');
                         card.classList.add('is-video');
                     }
-                    const cover = document.createElement('button');
-                    cover.type = 'button';
-                    cover.className = 'photo-select-cover';
-                    cover.setAttribute('aria-label', cleanName);
-                    cover.innerHTML = '<span class="photo-select-tick"></span>';
-                    cover.onclick = () => togglePhotoSelected(p.id, card);
-                    card.appendChild(cover);
-                    markPhotoCard(card);
+                    addSelectCover('photos', card, cleanName);
                 }
                 grid.appendChild(card);
             });
         }
 
-        // --- Hromadné označení a mazání fotek a videí ---
-        let photoSelectMode = false;
-        let photoSelectContext = '';
-        const selectedPhotos = new Set();
+        // --- Hromadné označení a mazání (fotky a videa / kódy a soubory) ---
+        const selections = {
+            photos: { prefix: 'photo', listId: 'photo-grid', items: currentFolderPhotos, render: () => renderPhotos(), mode: false, context: '', ids: new Set() },
+            files: { prefix: 'file', listId: 'file-list', items: currentFolderFiles, render: () => renderFiles(), mode: false, context: '', ids: new Set() }
+        };
 
         function currentFolderPhotos() {
             const parents = folderParents();
             return [...(isFirebaseActive ? firebasePhotos : []), ...localFiles].filter(f => f.isPhoto && f.subprojectId === currentSubprojectId && shownFolderId(f, parents) === currentFolderId);
         }
 
-        function updatePhotoSelectUI() {
-            const total = currentFolderPhotos().length;
-            document.getElementById('photo-select-btn').style.display = total && !photoSelectMode ? 'inline-flex' : 'none';
-            document.getElementById('photo-select-bar').style.display = photoSelectMode ? 'flex' : 'none';
-            document.getElementById('photo-grid').classList.toggle('selecting', photoSelectMode);
-            document.getElementById('photo-select-all-btn').textContent = total && selectedPhotos.size === total ? 'Odznačit vše' : 'Označit vše';
-            document.getElementById('photo-select-count').textContent = selectedPhotos.size;
-            document.getElementById('photo-delete-selected-btn').disabled = !selectedPhotos.size;
+        function currentFolderFiles() {
+            const parents = folderParents();
+            return [...(isFirebaseActive ? firebaseFiles : []), ...localFiles].filter(f => f.subprojectId === currentSubprojectId && shownFolderId(f, parents) === currentFolderId && !f.isPhoto);
         }
 
-        function markPhotoCard(card) {
-            const on = selectedPhotos.has(card.dataset.id);
-            card.classList.toggle('selected', on);
-            card.querySelector('.photo-select-cover').setAttribute('aria-pressed', on);
+        // Volá se při každém vykreslení. Označení platí jen pro právě otevřenou složku.
+        function syncSelection(kind, shown) {
+            const sel = selections[kind];
+            const context = `${currentSubprojectId}|${currentFolderId}`;
+            if (context !== sel.context || !shown.length) {
+                sel.context = context;
+                sel.mode = false;
+                sel.ids.clear();
+            }
+            const shownIds = new Set(shown.map(f => f.id));
+            sel.ids.forEach(id => { if (!shownIds.has(id)) sel.ids.delete(id); });
+            updateSelectUI(kind);
         }
 
-        function setPhotoSelectMode(on) {
-            photoSelectMode = on;
-            selectedPhotos.clear();
-            renderPhotos();
+        function updateSelectUI(kind) {
+            const sel = selections[kind];
+            const part = name => document.getElementById(`${sel.prefix}-${name}`);
+            const total = sel.items().length;
+            part('select-btn').style.display = total && !sel.mode ? 'inline-flex' : 'none';
+            part('select-bar').style.display = sel.mode ? 'flex' : 'none';
+            part('select-all-btn').textContent = total && sel.ids.size === total ? 'Odznačit vše' : 'Označit vše';
+            part('select-count').textContent = sel.ids.size;
+            part('delete-selected-btn').disabled = !sel.ids.size;
+            document.getElementById(sel.listId).classList.toggle('selecting', sel.mode);
+            // velká plocha pro nahrávání by při označování jen překážela
+            if (kind === 'files') document.getElementById('file-drop-area').style.display = sel.mode ? 'none' : 'block';
         }
 
-        // Při klepnutí se mřížka nepřekresluje, aby se náhledy nenačítaly znovu.
-        function togglePhotoSelected(id, card) {
-            if (!selectedPhotos.delete(id)) selectedPhotos.add(id);
-            markPhotoCard(card);
-            updatePhotoSelectUI();
+        function addSelectCover(kind, row, label) {
+            const cover = document.createElement('button');
+            cover.type = 'button';
+            cover.className = 'select-cover';
+            cover.setAttribute('aria-label', label);
+            cover.innerHTML = '<span class="select-tick"></span>';
+            cover.onclick = () => toggleSelected(kind, row);
+            row.appendChild(cover);
+            markSelected(kind, row);
         }
 
-        function toggleAllPhotos() {
-            const photos = currentFolderPhotos();
-            const clear = selectedPhotos.size === photos.length;
-            selectedPhotos.clear();
-            if (!clear) photos.forEach(p => selectedPhotos.add(p.id));
-            document.querySelectorAll('#photo-grid .photo-card').forEach(markPhotoCard);
-            updatePhotoSelectUI();
+        function markSelected(kind, row) {
+            const on = selections[kind].ids.has(row.dataset.id);
+            row.classList.toggle('selected', on);
+            row.querySelector('.select-cover').setAttribute('aria-pressed', on);
+        }
+
+        function setSelectMode(kind, on) {
+            const sel = selections[kind];
+            sel.mode = on;
+            sel.ids.clear();
+            sel.render();
+            if (on) document.getElementById(`${sel.prefix}-select-bar`).scrollIntoView({ block: 'nearest' });
+        }
+
+        // Při klepnutí se seznam nepřekresluje, aby se náhledy nenačítaly znovu.
+        function toggleSelected(kind, row) {
+            const ids = selections[kind].ids;
+            if (!ids.delete(row.dataset.id)) ids.add(row.dataset.id);
+            markSelected(kind, row);
+            updateSelectUI(kind);
+        }
+
+        function toggleAllSelected(kind) {
+            const sel = selections[kind];
+            const items = sel.items();
+            const clear = sel.ids.size === items.length;
+            sel.ids.clear();
+            if (!clear) items.forEach(f => sel.ids.add(f.id));
+            document.querySelectorAll(`#${sel.listId} > [data-id]`).forEach(row => markSelected(kind, row));
+            updateSelectUI(kind);
         }
 
         // Dočasné chyby (souběžný zápis do repozitáře, výpadek sítě) se zkusí znovu.
@@ -3215,8 +3261,9 @@
             }
         }
 
-        async function deleteSelectedPhotos() {
-            const items = currentFolderPhotos().filter(f => selectedPhotos.has(f.id));
+        async function deleteSelected(kind) {
+            const sel = selections[kind];
+            const items = sel.items().filter(f => sel.ids.has(f.id));
             if (!items.length || isDeleting) return;
             const localIds = new Set(localFiles.map(f => f.id));
             if (items.some(f => !localIds.has(f.id)) && !navigator.onLine) { alert('Bez připojení nelze mazat.'); return; }
@@ -3227,9 +3274,9 @@
                     localFiles = localFiles.filter(f => f.id !== item.id);
                     safeSaveCache('cache_local_files', localFiles);
                 } else {
-                    await db.collection('photos').doc(item.id).delete();
+                    await db.collection(kind).doc(item.id).delete();
                 }
-                selectedPhotos.delete(item.id);
+                sel.ids.delete(item.id);
             };
 
             await runDeletion(async () => {
@@ -3255,8 +3302,8 @@
                 }
             });
 
-            if (!selectedPhotos.size) photoSelectMode = false;
-            renderPhotos();
+            if (!sel.ids.size) sel.mode = false;
+            sel.render();
         }
 
         async function renamePhoto(id) {
@@ -3702,8 +3749,8 @@
             const list = document.getElementById('file-list');
             if (!list) return;
             list.innerHTML = '';
-            const parents = folderParents();
-            const allFiles = [...(isFirebaseActive ? firebaseFiles : []), ...localFiles].filter(f => f.subprojectId === currentSubprojectId && shownFolderId(f, parents) === currentFolderId && !f.isPhoto);
+            const allFiles = currentFolderFiles();
+            syncSelection('files', allFiles);
 
             if (allFiles.length === 0) {
                 list.innerHTML = '<p style="color: var(--text-secondary); text-align: center;">Žádné soubory v této složce.</p>';
@@ -3723,6 +3770,7 @@
                         <i class="fa-solid fa-file" style="color: var(--accent-color); flex-shrink: 0;"></i>
                         <span class="file-item-name">${safeName}</span>
                         ${sizeTag}
+                        ${uploadDateTag(f.content)}
                     </div>
                     <div class="file-item-actions">
                         <button class="btn btn-secondary" style="padding: 4px 10px; font-size: 0.8rem;" onclick="previewFile(${jsArg(f.content)}, ${jsArg(cleanName)})"><i class="fa-solid fa-eye"></i> Náhled</button>
@@ -3732,6 +3780,8 @@
                         <button class="btn btn-danger" style="padding: 4px 10px; font-size: 0.8rem;" onclick="deleteFile('${f.id}', ${jsArg(cleanName)})"><i class="fa-solid fa-trash"></i></button>
                     </div>
                 `;
+                li.dataset.id = f.id;
+                if (selections.files.mode) addSelectCover('files', li, cleanName);
                 list.appendChild(li);
             });
         }
