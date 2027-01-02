@@ -1,0 +1,401 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Blbovník – nahrávání</title>
+<style>
+    body { margin: 0; padding: 16px; background: #0f172a; color: #f8fafc; font-family: Inter, system-ui, sans-serif; }
+    h1 { font-size: 1.15rem; margin: 0 0 14px; }
+    label, button { display: block; box-sizing: border-box; width: 100%; margin-bottom: 10px; padding: 15px; border: 0; border-radius: 10px; background: #38bdf8; color: #0f172a; font: 700 1rem system-ui, sans-serif; text-align: center; cursor: pointer; }
+    button.plain { background: #334155; color: #f8fafc; }
+    input { display: none; }
+    [hidden] { display: none !important; }
+    #status { margin: 14px 0; line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+    progress { width: 100%; height: 12px; }
+</style>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+</head>
+<body>
+<h1 id="title">Nahrávání</h1>
+<label id="pick" for="input" hidden>Vybrat</label>
+<input type="file" id="input" multiple>
+<progress id="bar" max="1" value="0" hidden></progress>
+<div id="status">Přihlašuji…</div>
+<button type="button" id="retry" hidden>Zkusit nepovedené znovu</button>
+<button type="button" id="back" class="plain">Zpět do Blbovníku</button>
+
+<script>
+        const firebaseConfig = {
+            apiKey: "AIzaSyDFFT0K25p_NkrwjKz5tbLzCsV537Fp2RQ",
+            authDomain: "blbovnik.firebaseapp.com",
+            projectId: "blbovnik",
+            storageBucket: "blbovnik.firebasestorage.app",
+            messagingSenderId: "456657622324",
+            appId: "1:456657622324:web:9e2f4327ab83e31b1f4161"
+        };
+
+        function readBlobAsBase64(blob, onProgress, fileName = 'fotografie') {
+            return new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => {
+                    try {
+                        const dataUrl = String(reader.result || '');
+                        const comma = dataUrl.indexOf(',');
+                        if (comma < 0) throw new Error('Fotografii se nepodařilo převést pro odeslání.');
+                        resolve(dataUrl.slice(comma + 1));
+                    } catch (err) {
+                        reject(err);
+                    }
+                };
+                reader.onprogress = (evt) => {
+                    if (typeof onProgress === 'function' && evt.lengthComputable && evt.total > 0) {
+                        onProgress(evt.loaded, evt.total);
+                    }
+                };
+                reader.onerror = () => {
+                    const detail = reader.error && reader.error.message ? reader.error.message : 'neznámá chyba';
+                    reject(new Error(`Prohlížeč nedokázal přečíst soubor "${fileName}": ${detail}`));
+                };
+                reader.onabort = () => reject(new Error(`Čtení souboru "${fileName}" bylo přerušeno.`));
+                try {
+                    reader.readAsDataURL(blob);
+                } catch (err) {
+                    reject(new Error(`Nelze otevřít soubor "${fileName}": ${err.message}`));
+                }
+            });
+        }
+
+        async function loadImageViaElement(blob) {
+            const objectUrl = URL.createObjectURL(blob);
+            try {
+                const img = await new Promise((resolve, reject) => {
+                    const el = new Image();
+                    el.decoding = 'async';
+                    el.onload = () => resolve(el);
+                    el.onerror = () => reject(new Error('The source image could not be decoded.'));
+                    el.src = objectUrl;
+                });
+                if (typeof img.decode === 'function') {
+                    try {
+                        await img.decode();
+                    } catch (_) {
+                        // Některé prohlížeče hlásí chybu decode() i když už je obrázek načtený
+                    }
+                }
+                return img;
+            } finally {
+                URL.revokeObjectURL(objectUrl);
+            }
+        }
+
+        async function decodeImageForResize(file) {
+            let bitmap = null;
+            let lastError = null;
+
+            if (typeof createImageBitmap === 'function') {
+                const bitmapOptions = [
+                    { imageOrientation: 'from-image' },
+                    undefined
+                ];
+                for (const opts of bitmapOptions) {
+                    try {
+                        bitmap = opts ? await createImageBitmap(file, opts) : await createImageBitmap(file);
+                        if (bitmap && bitmap.width && bitmap.height) {
+                            return {
+                                source: bitmap,
+                                cleanup: () => {
+                                    if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+                                }
+                            };
+                        }
+                    } catch (err) {
+                        lastError = err;
+                        if (bitmap && typeof bitmap.close === 'function') {
+                            try { bitmap.close(); } catch (_) {}
+                            bitmap = null;
+                        }
+                    }
+                }
+            }
+
+            // Na mobilních prohlížečích (zejména Android Chrome) občas selže createImageBitmap
+            // u konkrétního souboru nebo po modálních dialozích, zatímco <img> dekodér projde.
+            try {
+                const img = await loadImageViaElement(file);
+                if (img && (img.naturalWidth || img.width) && (img.naturalHeight || img.height)) {
+                    return { source: img, cleanup: null };
+                }
+            } catch (err) {
+                lastError = err;
+            }
+
+            // Poslední pokus: čerstvá kopie bajtů přes ArrayBuffer -> Blob (řeší občasné
+            // zneplatněné/uzamčené handle u souborů z galerie na mobilu).
+            if (typeof file.arrayBuffer === 'function') {
+                try {
+                    const buf = await file.arrayBuffer();
+                    const freshBlob = new Blob([buf], { type: file.type || 'image/jpeg' });
+                    if (typeof createImageBitmap === 'function') {
+                        try {
+                            bitmap = await createImageBitmap(freshBlob);
+                            if (bitmap && bitmap.width && bitmap.height) {
+                                return {
+                                    source: bitmap,
+                                    cleanup: () => {
+                                        if (bitmap && typeof bitmap.close === 'function') bitmap.close();
+                                    }
+                                };
+                            }
+                        } catch (err) {
+                            lastError = err;
+                        }
+                    }
+                    const img = await loadImageViaElement(freshBlob);
+                    if (img && (img.naturalWidth || img.width) && (img.naturalHeight || img.height)) {
+                        return { source: img, cleanup: null };
+                    }
+                } catch (err) {
+                    lastError = err;
+                }
+            }
+
+            throw lastError || new Error('The source image could not be decoded.');
+        }
+
+        // Zmenší fotografii přes Blob místo toDataURL(). Tím se vyhneme další
+        // obrovské Base64 kopii v paměti telefonu.
+        async function resizeImageBlobToFullHd(file) {
+            let decoded = null;
+            let canvas = null;
+            try {
+                decoded = await decodeImageForResize(file);
+                const source = decoded.source;
+
+                const sourceWidth = source.naturalWidth || source.width;
+                const sourceHeight = source.naturalHeight || source.height;
+                if (!sourceWidth || !sourceHeight) throw new Error('Fotografie má neplatné rozměry.');
+
+                // Delší strana nejvýš 1920 a kratší 1080, takže na výšku i na šířku vyjde stejná kvalita.
+                const LONG_SIDE = 1920;
+                const SHORT_SIDE = 1080;
+                const scale = Math.min(1, LONG_SIDE / Math.max(sourceWidth, sourceHeight), SHORT_SIDE / Math.min(sourceWidth, sourceHeight));
+                const width = Math.max(1, Math.round(sourceWidth * scale));
+                const height = Math.max(1, Math.round(sourceHeight * scale));
+
+                canvas = document.createElement('canvas');
+                canvas.width = width;
+                canvas.height = height;
+                const ctx = canvas.getContext('2d');
+                if (!ctx) throw new Error('Prohlížeč nedokázal připravit zmenšení fotografie.');
+                ctx.drawImage(source, 0, 0, width, height);
+
+                const resizedBlob = await new Promise((resolve, reject) => {
+                    canvas.toBlob(blob => {
+                        if (blob) resolve(blob);
+                        else reject(new Error('Zmenšenou fotografii se nepodařilo vytvořit.'));
+                    }, 'image/jpeg', 0.85);
+                });
+                return resizedBlob;
+            } finally {
+                if (decoded && typeof decoded.cleanup === 'function') {
+                    try { decoded.cleanup(); } catch (_) {}
+                }
+                if (canvas) {
+                    canvas.width = 0;
+                    canvas.height = 0;
+                }
+            }
+        }
+
+
+        const params = new URLSearchParams(location.search);
+        const safe = (name, pattern, fallback) => pattern.test(params.get(name) || '') ? params.get(name) : fallback;
+        const GITHUB_CONFIG = { owner: 'ElPinduska', repo: safe('repo', /^Blbovnik-[\w-]+$/, ''), branch: 'main' };
+        const PLACE = { p: safe('p', /^[\w-]+$/, ''), s: safe('s', /^[\w-]+$/, ''), f: safe('f', /^[\w-]+$/, 'root') };
+        const BACK = safe('back', /^(index|test)\.html$/, 'index.html');
+        const PHOTOS = params.get('kind') !== 'files';
+        const MAX_BYTES = 100 * 1024 * 1024;
+        const BUSY_KEY = 'blbovnik_upload_busy';
+        const el = id => document.getElementById(id);
+        const say = text => { el('status').textContent = text; };
+        const isVideo = file => String(file.type).startsWith('video/') || /\.(mp4|mov|m4v|webm|avi|mkv|3gp|mpeg|mpg)$/i.test(file.name);
+        const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+        const UPLOAD_CHUNK = 3 * 256 * 1024; // násobek 3, aby šly kousky Base64 spojit
+        async function buildUploadBody(blob, message, onProgress, fileName) {
+            const parts = [JSON.stringify({ message, branch: GITHUB_CONFIG.branch }).slice(0, -1) + ',"content":"'];
+            for (let start = 0; start < blob.size; start += UPLOAD_CHUNK) {
+                const chunk = await readBlobAsBase64(blob.slice(start, start + UPLOAD_CHUNK), null, fileName);
+                parts.push(new Blob([chunk]));
+                if (onProgress) onProgress(Math.min(start + UPLOAD_CHUNK, blob.size), blob.size);
+            }
+            parts.push('"}');
+            return new Blob(parts, { type: 'application/json' });
+        }
+
+
+        firebase.initializeApp(firebaseConfig);
+        const db = firebase.firestore();
+        db.settings({ experimentalForceLongPolling: true });
+
+        let failed = [];
+        let busy = false;
+
+        function getToken() {
+            let token = (localStorage.getItem('blbovnik_github_token') || '').trim();
+            if (!token) {
+                token = (prompt('Zadejte svůj GitHub Token:') || '').trim();
+                if (token) localStorage.setItem('blbovnik_github_token', token);
+            }
+            return token;
+        }
+
+        // Fotky se nejdřív všechny zmenší do paměti (malé kopie), teprve potom se odesílají.
+        async function prepare(file) {
+            const item = { name: file.name.replace(/[\/:*?"<>|]/g, '_') || 'soubor', blob: file, video: PHOTOS && isVideo(file) };
+            if (!PHOTOS || item.video) return item;
+            try {
+                item.blob = await resizeImageBlobToFullHd(file);
+                item.name = item.name.replace(/\.[^.]+$/, '') + '.jpg';
+            } catch (_) {
+                item.blob = new Blob([await file.arrayBuffer()], { type: file.type }); // neumím zmenšit, nahraje se originál
+            }
+            return item;
+        }
+
+        // Jedna fotka: zeptá se na název a zda zmenšit, stejně jako dřív v aplikaci.
+        async function prepareOne(file) {
+            // Nejdřív kopie do paměti, dotazy můžou trvat a telefon by k souboru zavřel přístup.
+            const copy = new Blob([await file.arrayBuffer()], { type: file.type || 'image/jpeg' });
+            const original = file.name.replace(/[\/:*?"<>|]/g, '_') || 'fotka.jpg';
+            let name = prompt('Název fotky:', original);
+            if (!name || !name.trim()) return null;
+            name = name.trim().replace(/[\/:*?"<>|]/g, '_');
+            const ext = (/\.(jpe?g|png|webp|gif|heic|heif|bmp|avif)$/i.exec(original) || [''])[0];
+            const bare = name.replace(/\.(jpe?g|png|webp|gif|heic|heif|bmp|avif)$/i, '');
+            if (confirm('Chcete fotku automaticky zmenšit pro úsporu místa a rychlejší načítání?\n\nOK = Zmenšit na Full HD\nZrušit = Nahrát v plné (původní) velikosti bez úprav')) {
+                try {
+                    return { name: bare + '.jpg', blob: await resizeImageBlobToFullHd(copy), video: false };
+                } catch (_) {
+                    alert('Fotku se nepodařilo zmenšit, nahraje se v původní velikosti.');
+                }
+            }
+            return { name: bare + ext, blob: copy, video: false };
+        }
+
+        async function send(item, token) {
+            if (!item.blob.size) throw new Error('soubor je prázdný');
+            if (item.blob.size > MAX_BYTES) throw new Error('je větší než 100 MB');
+            const dir = !PHOTOS ? 'uploads' : item.video ? 'videos' : 'photos';
+            const path = [dir, `subproject_${PLACE.s}`, `${Date.now()}_${item.name}`].map(encodeURIComponent).join('/');
+            if (!item.url) {
+                const body = await buildUploadBody(item.blob, 'Upload via Blbovnik', null, item.name);
+                let response;
+                try {
+                    response = await fetch(`https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${path}`, {
+                        method: 'PUT', body,
+                        headers: { 'Authorization': `Bearer ${token}`, 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' }
+                    });
+                } catch (_) {
+                    throw Object.assign(new Error('chyba sítě'), { status: 0 });
+                }
+                if (!response.ok) throw Object.assign(new Error(`GitHub odpověděl ${response.status}`), { status: response.status });
+                // Když selže až zápis do databáze, soubor se podruhé nenahrává.
+                item.url = `https://raw.githubusercontent.com/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/${GITHUB_CONFIG.branch}/${path}`;
+            }
+            const record = { subprojectId: PLACE.s, folderId: PLACE.f, name: item.name, size: item.blob.size };
+            if (!PHOTOS) record.content = item.url;
+            else {
+                record.url = item.url;
+                if (item.video) Object.assign(record, { isPhoto: true, isVideo: true });
+            }
+            await db.collection(PHOTOS ? 'photos' : 'files').add(record);
+        }
+
+        async function run(items) {
+            busy = true;
+            el('pick').hidden = el('retry').hidden = el('back').hidden = true;
+            localStorage.setItem(BUSY_KEY, '1');
+            const lock = navigator.wakeLock?.request('screen').catch(() => null);
+            const errors = [];
+            let token = getToken();
+            failed = [];
+            el('bar').hidden = false;
+            for (let i = 0; i < items.length; i++) {
+                const item = items[i];
+                say(`Nahrávám ${i + 1} z ${items.length}: ${item.name}`);
+                el('bar').value = i / items.length;
+                for (let attempt = 0; ; attempt++) {
+                    try {
+                        if (!token) throw new Error('chybí GitHub token');
+                        await send(item, token);
+                        break;
+                    } catch (error) {
+                        if (error.status === 401) { localStorage.removeItem('blbovnik_github_token'); token = ''; }
+                        const temporary = [0, 409, 422].includes(error.status) || error.status >= 500;
+                        if (temporary && attempt < 3) { await wait(2000 * (attempt + 1)); continue; }
+                        failed.push(item);
+                        errors.push(`${item.name}: ${error.message}`);
+                        break;
+                    }
+                }
+            }
+            (await lock)?.release().catch(() => {});
+            localStorage.removeItem(BUSY_KEY);
+            busy = false;
+            el('bar').hidden = true;
+            el('pick').hidden = el('back').hidden = false;
+            el('retry').hidden = !failed.length;
+            say(`Nahráno ${items.length - failed.length} z ${items.length}.${errors.length ? '\n\n' + errors.join('\n') : ''}`);
+            if (!failed.length) goBack();
+        }
+
+        function goBack() {
+            sessionStorage.setItem('blbovnik_return', JSON.stringify({ ...PLACE, time: Date.now() }));
+            location.replace(BACK);
+        }
+
+        el('input').addEventListener('change', async () => {
+            const files = Array.from(el('input').files);
+            if (!files.length) return;
+            el('pick').hidden = el('retry').hidden = el('back').hidden = true;
+            const items = [];
+            const unreadable = [];
+            for (let i = 0; i < files.length; i++) {
+                say(`Načítám ${i + 1} z ${files.length}…`);
+                try {
+                    const single = PHOTOS && files.length === 1 && !isVideo(files[i]);
+                    const item = single ? await prepareOne(files[i]) : await prepare(files[i]);
+                    if (item) items.push(item);
+                } catch (_) { unreadable.push(files[i].name); }
+            }
+            el('input').value = '';
+            if (unreadable.length) alert(`Z telefonu nejde přečíst:\n${unreadable.join('\n')}`);
+            if (items.length) return run(items);
+            el('pick').hidden = el('back').hidden = false;
+            say('Nic k nahrání.');
+        });
+        el('retry').onclick = () => run(failed);
+        el('back').onclick = goBack;
+        window.addEventListener('beforeunload', event => { if (busy) event.preventDefault(); });
+
+        el('title').textContent = PHOTOS ? 'Nahrát fotky & videa' : 'Nahrát soubory';
+        el('pick').textContent = PHOTOS ? 'Vybrat fotky & videa' : 'Vybrat soubory';
+        if (PHOTOS) el('input').accept = 'image/*,video/*,application/x-blbovnik';
+
+        const off = firebase.auth().onAuthStateChanged(user => {
+            off();
+            if (!user || !PLACE.s || !GITHUB_CONFIG.repo) {
+                say('Otevřete Blbovník, přihlaste se a zkuste to odtud znovu.');
+                return;
+            }
+            el('pick').hidden = false;
+            say(localStorage.getItem(BUSY_KEY) ? 'Nahrávání se minule přerušilo. Zkontrolujte v Blbovníku, co se nahrálo.' : 'Klepněte na tlačítko a vyberte, co chcete nahrát.');
+            localStorage.removeItem(BUSY_KEY);
+        });
+</script>
+</body>
+</html>
