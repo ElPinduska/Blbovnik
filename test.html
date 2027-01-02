@@ -1814,95 +1814,14 @@
                 entry = {};
                 entry.promise = new Promise((resolve, reject) => {
                     mediaWaiting.push(() => fetchRepoBlob(url)
-                        .then(blob => {
-                            if (mediaCache.get(url) !== entry) return; // mezitím uvolněno
-                            entry.src = URL.createObjectURL(blob);
-                            resolve(entry.src);
-                        }, reject)
+                        .then(blob => { entry.src = URL.createObjectURL(blob); resolve(entry.src); }, reject)
                         .finally(() => { mediaActive--; nextMedia(); }));
                 });
-                entry.promise.catch(() => { if (mediaCache.get(url) === entry) mediaCache.delete(url); });
+                entry.promise.catch(() => mediaCache.delete(url));
                 mediaCache.set(url, entry);
                 nextMedia();
             }
             return entry;
-        }
-
-        // --- ŠETŘENÍ PAMĚTÍ PŘI NAHRÁVÁNÍ ---
-        // Když je otevřený fotoaparát nebo galerie, Android může Blbovníka kvůli paměti ukončit.
-        // Proto se před výběrem zahodí náhledy a po nahrání se načtou znovu.
-        const UPLOAD_PLACE_KEY = 'blbovnik_upload_place';
-        let mediaPaused = false;
-        let uploadsRunning = 0;
-
-        function pauseMedia() {
-            if (mediaPaused) return;
-            mediaPaused = true;
-            closeViewer();
-            mediaWaiting.length = 0;
-            mediaCache.forEach(entry => { if (entry.src) URL.revokeObjectURL(entry.src); });
-            mediaCache.clear();
-            document.querySelectorAll('#photo-grid video').forEach(video => { video.removeAttribute('src'); video.load(); });
-            renderPhotos();
-        }
-
-        function resumeMedia() {
-            if (!mediaPaused || uploadsRunning) return;
-            mediaPaused = false;
-            renderPhotos();
-        }
-
-        // Místo, kde se vybíralo: po restartu aplikace se na něj vrátí.
-        function rememberUploadPlace() {
-            if (!currentSubprojectId) return;
-            localStorage.setItem(UPLOAD_PLACE_KEY, JSON.stringify({ p: currentProjectId, s: currentSubprojectId, f: currentFolderId, time: Date.now() }));
-        }
-        const forgetUploadPlace = () => localStorage.removeItem(UPLOAD_PLACE_KEY);
-
-        let interruptedPlace = null;
-        try { interruptedPlace = JSON.parse(localStorage.getItem(UPLOAD_PLACE_KEY)); } catch (_) {}
-        forgetUploadPlace();
-
-        function returnToInterruptedUpload() {
-            const place = interruptedPlace;
-            interruptedPlace = null;
-            if (!place || Date.now() - place.time > 15 * 60 * 1000) return;
-            const subprojects = isFirebaseActive ? firebaseSubprojects : localSubprojects;
-            if (!subprojects.some(sub => sub.id === place.s)) return;
-            selectProject(place.p);
-            selectSubproject(place.s);
-            currentFolderId = place.f;
-            renderPhotos();
-            renderExplorer();
-            setTimeout(() => alert('Aplikace se při nahrávání restartovala, nejspíš kvůli paměti telefonu. Zkontrolujte, co se nahrálo, a zbytek vyberte znovu.'), 300);
-        }
-
-        async function trackUpload(task) {
-            uploadsRunning++;
-            rememberUploadPlace();
-            pauseMedia();
-            try {
-                return await task();
-            } finally {
-                if (--uploadsRunning === 0) {
-                    forgetUploadPlace();
-                    resumeMedia();
-                }
-            }
-        }
-
-        // Tělo požadavku se skládá po kouscích jako Blob. Dřív byl celý soubor v paměti několikrát
-        // jako text (u velkého videa stovky MB) a telefon kvůli tomu aplikaci shodil.
-        const UPLOAD_CHUNK = 3 * 256 * 1024; // násobek 3, aby šly kousky Base64 spojit
-        async function buildUploadBody(blob, message, onProgress, fileName) {
-            const parts = [JSON.stringify({ message, branch: GITHUB_CONFIG.branch }).slice(0, -1) + ',"content":"'];
-            for (let start = 0; start < blob.size; start += UPLOAD_CHUNK) {
-                const chunk = await readBlobAsBase64(blob.slice(start, start + UPLOAD_CHUNK), null, fileName);
-                parts.push(new Blob([chunk]));
-                if (onProgress) onProgress(Math.min(start + UPLOAD_CHUNK, blob.size), blob.size);
-            }
-            parts.push('"}');
-            return new Blob(parts, { type: 'application/json' });
         }
 
         function tokenChanged() {
@@ -1939,7 +1858,6 @@
             const url = element.dataset.fileUrl;
             if (element.tagName === 'VIDEO') {
                 temporaryFileLink(url).then(link => {
-                    if (!element.isConnected) return;
                     element.addEventListener('error', () => showThumbError(element), { once: true });
                     element.src = link;
                 });
@@ -2796,12 +2714,20 @@
             return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
         }
 
-        async function sendPhotoToGitHub(payload, userChoiceName, exactBytes, token, subprojectId, folderId, silentSuccess = false, modeText = 'Nahrávám fotografii') {
+        async function sendPhotoToGitHub(base64Content, userChoiceName, exactBytes, token, subprojectId, folderId, silentSuccess = false, modeText = 'Nahrávám fotografii') {
             const cleanName = stripTimestampPrefix((userChoiceName || 'fotka').trim()).replace(/[\/:*?"<>|]/g, '_');
             const filePath = `photos/subproject_${subprojectId}/${Date.now()}_${cleanName}`;
             const encodedPath = filePath.split('/').map(part => encodeURIComponent(part)).join('/');
             const downloadUrl = `https://raw.githubusercontent.com/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/${GITHUB_CONFIG.branch}/${encodedPath}`;
             const apiUrl = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${encodedPath}`;
+
+            const payloadStr = JSON.stringify({
+                message: 'Upload photo via Blbovnik',
+                content: base64Content,
+                branch: GITHUB_CONFIG.branch
+            });
+            // Po sestavení požadavku už původní Base64 proměnnou nepotřebujeme.
+            base64Content = null;
 
             setUploadProgressUI({
                 visible: true,
@@ -2809,7 +2735,7 @@
                 fileName: cleanName,
                 percent: 0,
                 loadedBytes: 0,
-                totalBytes: payload.size,
+                totalBytes: payloadStr.length,
                 targetText: 'GitHub Repo'
             });
 
@@ -2822,11 +2748,11 @@
                         'Accept': 'application/vnd.github+json',
                         'Content-Type': 'application/json'
                     },
-                    body: payload,
+                    body: payloadStr,
                     fileName: cleanName,
                     modeText,
                     targetText: 'GitHub Repo',
-                    displayTotalBytes: payload.size
+                    displayTotalBytes: payloadStr.length
                 });
 
                 if (!data.content || !data.content.path) {
@@ -2838,8 +2764,8 @@
                     modeText: 'Ukládám záznam',
                     fileName: cleanName,
                     percent: 100,
-                    loadedBytes: payload.size,
-                    totalBytes: payload.size,
+                    loadedBytes: payloadStr.length,
+                    totalBytes: payloadStr.length,
                     targetText: 'GitHub Repo'
                 });
 
@@ -2875,17 +2801,20 @@
             }
         }
 
-        async function sendVideoToGitHub(payload, file, token, subprojectId, folderId) {
+        async function sendVideoToGitHub(base64Content, file, token, subprojectId, folderId) {
             const cleanName = stripTimestampPrefix((file.name || 'video').trim()).replace(/[\/:*?"<>|]/g, '_');
             const filePath = `videos/subproject_${subprojectId}/${Date.now()}_${cleanName}`;
             const encodedPath = filePath.split('/').map(part => encodeURIComponent(part)).join('/');
             const downloadUrl = `https://raw.githubusercontent.com/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/${GITHUB_CONFIG.branch}/${encodedPath}`;
             const apiUrl = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${encodedPath}`;
+            const payloadStr = JSON.stringify({ message: 'Upload video via Blbovnik', content: base64Content, branch: GITHUB_CONFIG.branch });
+            base64Content = null;
+
             const data = await xhrRequestWithProgress({
                 method: 'PUT', url: apiUrl, token,
                 headers: { 'Accept': 'application/vnd.github+json', 'Content-Type': 'application/json' },
-                body: payload, fileName: cleanName, modeText: 'Nahrávám video',
-                targetText: 'GitHub Repo', displayTotalBytes: payload.size
+                body: payloadStr, fileName: cleanName, modeText: 'Nahrávám video',
+                targetText: 'GitHub Repo', displayTotalBytes: payloadStr.length
             });
             if (!data.content || !data.content.path) throw new Error('GitHub nepotvrdil uložení videa.');
 
@@ -3186,10 +3115,9 @@
         async function uploadPhotoWithRetry(item, batch, token, modeText) {
             for (let attempt = 0; ; attempt++) {
                 try {
-                    const video = isVideoFile(item.file);
-                    const payload = await buildUploadBody(item.blob, video ? 'Upload video via Blbovnik' : 'Upload photo via Blbovnik', null, item.name);
-                    if (video) await sendVideoToGitHub(payload, item.file, token, batch.subprojectId, batch.folderId);
-                    else await sendPhotoToGitHub(payload, item.name, item.blob.size, token, batch.subprojectId, batch.folderId, true, modeText);
+                    const base64 = await readBlobAsBase64(item.blob, null, item.name);
+                    if (isVideoFile(item.file)) await sendVideoToGitHub(base64, item.file, token, batch.subprojectId, batch.folderId);
+                    else await sendPhotoToGitHub(base64, item.name, item.blob.size, token, batch.subprojectId, batch.folderId, true, modeText);
                     return;
                 } catch (err) {
                     // souběh zápisů (409/422), chyba serveru nebo výpadek sítě (0) se zkusí znovu
@@ -3315,11 +3243,10 @@
             if (photoBatchRunning) return;
             const batch = pendingPhotoQueue;
             batch.items.forEach(it => { if (it.status !== 'uploaded') { it.reads = 0; it.otherFails = 0; } });
-            trackUpload(() => runPhotoBatch(async () => batch));
+            runPhotoBatch(async () => batch);
         }
 
-        function uploadPhoto(event) { return trackUpload(() => uploadChosenPhotos(event)); }
-        async function uploadChosenPhotos(event) {
+        async function uploadPhoto(event) {
             const input = event.target;
             const files = Array.from(input.files || []);
             if (!files.length) return;
@@ -3357,6 +3284,7 @@
                 const batchPrefix = isBatch ? `[${batchIndex + 1}/${batchTotal}] ` : '';
                 let uploadBlob = null;
                 let snapshotBlob = null;
+                let base64Content = null;
 
                 const readFileWithRetry = async (readerFn, label) => {
                     let lastErr = null;
@@ -3432,7 +3360,7 @@
                         uploadName = uploadName.replace(/\.[^.]+$/, '') + '.jpg';
                     }
 
-                    const payload = await readFileWithRetry(() => buildUploadBody(uploadBlob, 'Upload photo via Blbovnik', (loaded, total) => {
+                    base64Content = await readFileWithRetry(() => readBlobAsBase64(uploadBlob, (loaded, total) => {
                         setUploadProgressUI({
                             visible: true,
                             modeText: isBatch ? `Připravuji ${batchIndex + 1}/${batchTotal}` : 'Připravuji fotografii',
@@ -3442,11 +3370,11 @@
                             totalBytes: total,
                             targetText: 'Příprava odeslání'
                         });
-                    }, originalName), 'data k odeslání');
+                    }, originalName), 'Base64');
 
                     const exactBytes = uploadBlob.size || file.size || 0;
-                    await sendPhotoToGitHub(
-                        payload,
+                    const uploadPromise = sendPhotoToGitHub(
+                        base64Content,
                         uploadName,
                         exactBytes,
                         token,
@@ -3454,8 +3382,11 @@
                         folderId,
                         true
                     );
+                    base64Content = null;
+                    await uploadPromise;
                     return { ok: true, name: originalName };
                 } finally {
+                    base64Content = null;
                     uploadBlob = null;
                     resizedBlob = null;
                     snapshotBlob = null;
@@ -3547,7 +3478,7 @@
                     addSelectCover('photos', card, cleanName);
                 }
                 grid.appendChild(card);
-                if (!mediaPaused && !media.getAttribute('src')) {
+                if (!media.getAttribute('src')) {
                     if (thumbObserver) thumbObserver.observe(media);
                     else loadThumb(media);
                 }
@@ -3987,8 +3918,7 @@
 
             // Použijeme společnou Blob -> Base64 funkci, která je součástí
             // optimalizované verze. Tím zůstane funkční i nahrávání v Kódy & Soubory.
-            if (!file.size) throw new Error('Soubor je prázdný, nejde nahrát.');
-            const payload = await buildUploadBody(file, 'Upload via Blbovnik', (loaded, total) => {
+            const base64Content = await readBlobAsBase64(file, (loaded, total) => {
                 setUploadProgressUI({
                     visible: true,
                     modeText: 'Připravuji soubor',
@@ -3999,10 +3929,17 @@
                     targetText: 'Příprava odeslání'
                 });
             }, cleanName);
+            if (!base64Content) throw new Error('Soubor se nepodařilo připravit k odeslání.');
 
             const filePath = `uploads/subproject_${targetSubprojectId}/${Date.now()}_${cleanName}`;
             const encodedPath = filePath.split('/').map(part => encodeURIComponent(part)).join('/');
             const apiUrl = `https://api.github.com/repos/${GITHUB_CONFIG.owner}/${GITHUB_CONFIG.repo}/contents/${encodedPath}`;
+            const payloadStr = JSON.stringify({
+                message: 'Upload via Blbovnik',
+                content: base64Content,
+                branch: GITHUB_CONFIG.branch
+            });
+
             await xhrRequestWithProgress({
                 method: 'PUT',
                 url: apiUrl,
@@ -4011,11 +3948,11 @@
                     'Accept': 'application/vnd.github+json',
                     'Content-Type': 'application/json'
                 },
-                body: payload,
+                body: payloadStr,
                 fileName: cleanName,
                 modeText: 'Nahrávám do repozitáře',
                 targetText: 'GitHub Repo (max 100 MB)',
-                displayTotalBytes: payload.size
+                displayTotalBytes: payloadStr.length
             });
 
             setUploadProgressUI({
@@ -4054,8 +3991,7 @@
             }
         }
 
-        function uploadFile(event) { return trackUpload(() => uploadChosenFiles(event)); }
-        async function uploadChosenFiles(event) {
+        async function uploadFile(event) {
             const input = event.target;
             const files = Array.from(input.files || []);
             input.value = '';
@@ -5464,7 +5400,6 @@
             isAppUnlocked = true;
             document.getElementById('pin-lock-overlay').classList.add('unlocked');
             pinClear();
-            returnToInterruptedUpload();
         }
 
         function lockAppScreen() { showPinOverlay(); }
@@ -5601,19 +5536,6 @@
             document.title = `TEST · ${document.title}`;
             document.body.insertAdjacentHTML('beforeend', '<div class="test-badge">TEST</div>');
         }
-
-        document.querySelectorAll('input[type="file"]').forEach(input => {
-            input.addEventListener('click', () => { rememberUploadPlace(); pauseMedia(); });
-            input.addEventListener('cancel', () => {
-                if (uploadsRunning) return;
-                forgetUploadPlace();
-                resumeMedia();
-            });
-        });
-        // Pojistka: kdyby telefon zrušení výběru neohlásil, náhledy vrátí první dotyk.
-        document.addEventListener('pointerdown', event => {
-            if (mediaPaused && !event.target.closest('label[for], input[type="file"]')) resumeMedia();
-        }, true);
 
         showPinOverlay();
         let bioOffered = false;
