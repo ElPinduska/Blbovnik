@@ -1562,7 +1562,7 @@
 
     <script>
         // repo = kam se nahrávají NOVÉ soubory
-        const GITHUB_CONFIG = { owner: "ElPinduska", repo: "Blbovnik-ulozene_soubory_v3", branch: "main" };
+        const GITHUB_CONFIG = { owner: "ElPinduska", repo: "Blbovnik-soukrome", branch: "main" };
         // Všechna datová úložiště, ze kterých umí Blbovník mazat (patří sem i jejich _v2, _v3…).
         const DATA_REPOS = ["Blbovnik-ulozene_soubory", "Blbovnik-soukrome"];
 
@@ -5685,24 +5685,48 @@
         }
 
         document.querySelectorAll('input[type="file"]').forEach(input => {
-            input.addEventListener('click', () => { note(`výběr otevřen (${input.id})`); rememberUploadPlace(); });
+            input.addEventListener('click', event => {
+                note(`výběr otevřen (${input.id})`);
+                // Na telefonu se vybírá na lehké samostatné stránce, celý Blbovník by Android mohl ukončit.
+                if (!isFirebaseActive || !currentSubprojectId || !matchMedia('(pointer: coarse)').matches) return;
+                event.preventDefault();
+                const query = new URLSearchParams({
+                    kind: input.id === 'photo-input' ? 'photos' : 'files', repo: GITHUB_CONFIG.repo,
+                    p: currentProjectId, s: currentSubprojectId, f: currentFolderId,
+                    back: IS_TEST ? 'test.html' : 'index.html'
+                });
+                location.replace(`nahrat.html?${query}`);
+            });
             // V zachytávací fázi, než si stránka výběr zpracuje.
             input.addEventListener('change', () => {
                 const chosen = Array.from(input.files || []).map(file => `${file.type || 'bez typu'} ${formatBytes(file.size) || '0 B'}`);
                 note(`z telefonu přišlo souborů: ${chosen.length} (${chosen.join(', ')})`);
             }, true);
-            input.addEventListener('cancel', () => {
-                note('výběr skončil bez souboru');
-                if (!uploadsRunning) forgetUploadPlace();
-            });
         });
 
         showPinOverlay();
         let bioOffered = false;
+
+        // Návrat z nahrávací stránky: na stejné místo a bez nového PINu (platí jednou, do 10 minut).
+        let returnPlace = null;
+        try { returnPlace = JSON.parse(sessionStorage.getItem('blbovnik_return')); } catch (_) {}
+        sessionStorage.removeItem('blbovnik_return');
+        function restoreAfterUpload() {
+            const place = returnPlace;
+            returnPlace = null;
+            unlockAppScreen();
+            if (!firebaseSubprojects.some(sub => sub.id === place.s)) return;
+            selectProject(place.p);
+            selectSubproject(place.s);
+            currentFolderId = place.f;
+            renderPhotos();
+            renderExplorer();
+        }
         auth.onAuthStateChanged(user => {
             if (user) {
                 startSync();
                 refreshBiometricUI();
+                if (returnPlace && Date.now() - returnPlace.time < 10 * 60 * 1000) restoreAfterUpload();
                 if (!bioOffered && !isAppUnlocked && !isSigningIn && getStoredBioCred() && isWebAuthnSupported()) {
                     unlockWithBiometrics();
                 }
