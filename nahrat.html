@@ -241,6 +241,22 @@
         const db = firebase.firestore();
         db.settings({ experimentalForceLongPolling: true });
 
+        // Zápis do stejného záznamu jako test.html (štítek TEST).
+        function note(text) {
+            if (BACK !== 'test.html') return;
+            try {
+                const lines = JSON.parse(localStorage.getItem('blbovnik_test_log') || '[]');
+                lines.push(`${new Date().toLocaleTimeString('cs-CZ')} [nahrávání] ${String(text).slice(0, 300)}`);
+                localStorage.setItem('blbovnik_test_log', JSON.stringify(lines.slice(-150)));
+            } catch (_) {}
+        }
+        note(`stránka otevřena (${performance.getEntriesByType('navigation')[0]?.type || '?'})${document.wasDiscarded ? ', Android ji předtím zahodil' : ''}${localStorage.getItem(BUSY_KEY) ? ', minulé nahrávání se přerušilo' : ''}`);
+        window.addEventListener('error', event => note(`chyba: ${event.message}`));
+        window.addEventListener('unhandledrejection', event => note(`chyba: ${event.reason?.message || event.reason}`));
+        document.addEventListener('visibilitychange', () => note(document.hidden ? 'na pozadí' : 'zpět'));
+        el('pick').addEventListener('click', () => note('výběr otevřen'));
+        el('input').addEventListener('cancel', () => note('výběr bez souboru'));
+
         let failed = [];
         let busy = false;
 
@@ -322,6 +338,7 @@
             const lock = navigator.wakeLock?.request('screen').catch(() => null);
             const errors = [];
             let token = getToken();
+            note(`nahrávám ${items.length}`);
             failed = [];
             el('bar').hidden = false;
             for (let i = 0; i < items.length; i++) {
@@ -339,6 +356,7 @@
                         if (temporary && attempt < 3) { await wait(2000 * (attempt + 1)); continue; }
                         failed.push(item);
                         errors.push(`${item.name}: ${error.message}`);
+                        note(`nepovedlo se: ${error.message}`);
                         break;
                     }
                 }
@@ -350,6 +368,7 @@
             el('pick').hidden = el('back').hidden = false;
             el('retry').hidden = !failed.length;
             say(`Nahráno ${items.length - failed.length} z ${items.length}.${errors.length ? '\n\n' + errors.join('\n') : ''}`);
+            note(`hotovo ${items.length - failed.length} z ${items.length}`);
             if (!failed.length) goBack();
         }
 
@@ -361,6 +380,7 @@
         el('input').addEventListener('change', async () => {
             const files = Array.from(el('input').files);
             if (!files.length) return;
+            note(`přišlo souborů: ${files.length}, ${(files.reduce((sum, file) => sum + file.size, 0) / 1048576).toFixed(1)} MB`);
             el('pick').hidden = el('retry').hidden = el('back').hidden = true;
             const items = [];
             const unreadable = [];
