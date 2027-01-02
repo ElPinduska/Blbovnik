@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Zkouška výběru fotek</title>
+<style>
+    body { margin: 0; padding: 14px; background: #0f172a; color: #f8fafc; font-family: system-ui, sans-serif; }
+    h1 { font-size: 1.1rem; margin: 0 0 12px; }
+    label, button { display: block; box-sizing: border-box; width: 100%; margin-bottom: 10px; padding: 14px; border: 0; border-radius: 10px; background: #38bdf8; color: #0f172a; font-size: 1rem; font-weight: 700; text-align: center; cursor: pointer; }
+    button { background: #334155; color: #f8fafc; }
+    input { display: none; }
+    pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.8rem; background: #020617; padding: 10px; border-radius: 8px; }
+</style>
+</head>
+<body>
+<h1>Zkouška výběru fotek (nic se nikam nenahrává)</h1>
+
+<label for="a">A – jako v Blbovníku</label>
+<input type="file" id="a" accept="image/*,video/*,application/x-blbovnik" multiple>
+<label for="b">B – galerie (výběr fotek)</label>
+<input type="file" id="b" accept="image/*,video/*" multiple>
+<label for="c">C – soubory</label>
+<input type="file" id="c" multiple>
+
+<button type="button" id="copy">Zkopírovat záznam</button>
+<button type="button" id="clear">Smazat záznam</button>
+<pre id="log"></pre>
+
+<script>
+    const LOG_KEY = 'foto_test_log';
+    const OPEN_KEY = 'foto_test_open';
+    const read = () => { try { return JSON.parse(localStorage.getItem(LOG_KEY) || '[]'); } catch (_) { return []; } };
+    const show = () => { document.getElementById('log').textContent = read().join('\n') || 'Zatím nic.'; };
+    function note(text) {
+        const lines = read();
+        lines.push(`${new Date().toLocaleTimeString('cs-CZ')} ${text}`);
+        localStorage.setItem(LOG_KEY, JSON.stringify(lines.slice(-100)));
+        show();
+    }
+
+    const interrupted = localStorage.getItem(OPEN_KEY);
+    localStorage.removeItem(OPEN_KEY);
+    if (interrupted) note(`RESTART: stránka se restartovala při výběru ${interrupted}`);
+    else note(`stránka otevřena, ${navigator.userAgent}`);
+
+    document.addEventListener('visibilitychange', () => note(document.hidden ? 'na pozadí' : 'zpět'));
+
+    document.querySelectorAll('input').forEach(input => {
+        const name = input.id.toUpperCase();
+        input.addEventListener('click', () => { input.value = ''; localStorage.setItem(OPEN_KEY, name); note(`${name}: výběr otevřen`); });
+        input.addEventListener('cancel', () => { localStorage.removeItem(OPEN_KEY); note(`${name}: bez souboru`); });
+        input.addEventListener('change', async () => {
+            localStorage.removeItem(OPEN_KEY);
+            const files = Array.from(input.files);
+            const size = files.reduce((sum, file) => sum + file.size, 0) / 1048576;
+            note(`${name}: přišlo ${files.length} souborů, ${size.toFixed(1)} MB`);
+            let readable = 0;
+            for (const file of files) {
+                try { await file.slice(0, 1024).arrayBuffer(); readable++; } catch (_) {}
+            }
+            note(`${name}: přečíst jde ${readable} z ${files.length}`);
+        });
+    });
+
+    document.getElementById('copy').onclick = async event => {
+        try { await navigator.clipboard.writeText(read().join('\n')); event.target.textContent = 'Zkopírováno'; }
+        catch (_) { getSelection().selectAllChildren(document.getElementById('log')); }
+    };
+    document.getElementById('clear').onclick = () => { localStorage.removeItem(LOG_KEY); show(); };
+    show();
+</script>
+</body>
+</html>
